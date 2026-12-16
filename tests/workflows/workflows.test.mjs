@@ -50,6 +50,10 @@ test('scripts package.json cobrem build, verify, preview, poll e testes', async 
   assert.ok(pkg.scripts.test.includes('tests/unit'));
   assert.ok(pkg.scripts.test.includes('tests/integration'));
   assert.ok(pkg.scripts.test.includes('tests/workflows'));
+  // Wrapper portátil: Node 22 não aceita diretórios como argumento do --test.
+  assert.ok(pkg.scripts.test.includes('scripts/run-tests.mjs'));
+  assert.ok(pkg.scripts['test:unit'].includes('scripts/run-tests.mjs'));
+  assert.ok(pkg.scripts['test:integration'].includes('scripts/run-tests.mjs'));
   assert.ok(pkg.devDependencies.esbuild);
   assert.ok(pkg.devDependencies['playwright-core']);
 });

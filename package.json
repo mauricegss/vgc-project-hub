@@ -12,9 +12,9 @@
     "verify": "node scripts/verify-output.mjs .vercel/output",
     "preview": "node scripts/serve-output.mjs .vercel/output",
     "poll-deploy": "node scripts/poll-deploy.mjs",
-    "test": "node --test tests/unit tests/integration tests/workflows",
-    "test:unit": "node --test tests/unit tests/workflows",
-    "test:integration": "node --test tests/integration"
+    "test": "node scripts/run-tests.mjs tests/unit tests/integration tests/workflows",
+    "test:unit": "node scripts/run-tests.mjs tests/unit tests/workflows",
+    "test:integration": "node scripts/run-tests.mjs tests/integration"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
