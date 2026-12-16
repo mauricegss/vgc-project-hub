@@ -88,7 +88,16 @@ export default async function handler(req, res) {
   if (req?.query && Object.prototype.hasOwnProperty.call(req.query, ROUTER_KEY)) {
     const query = { ...req.query };
     delete query[ROUTER_KEY];
-    req = { ...req, query };
+    try {
+      Object.defineProperty(req, 'query', {
+        value: query,
+        configurable: true,
+        enumerable: true,
+        writable: true,
+      });
+    } catch {
+      // Request não extensível: o handler original ignora a query interna.
+    }
   }
   return target(req, res);
 }
