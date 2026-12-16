@@ -1,4 +1,4 @@
-# Arquitetura do VGC Hub
+# Arquitetura do VGC Project Hub
 
 Este documento descreve como o Hub integra três aplicações Vite independentes em **um único projeto Vercel**, sem copiar código permanentemente, usando a **Build Output API (v3)**.
 
@@ -112,7 +112,7 @@ Solução em duas camadas:
      3. apaga todas as chaves que começam com o próprio prefixo e com prefixos de outros sites (segredos prefixados nunca ficam expostos ao código do app);
      4. publica os nomes canônicos dos `provide` com os valores capturados — ou apaga o nome canônico se nenhuma fonte existir (um app nunca herda valor antigo de outro app);
      5. mantém as compartilhadas (`share`) e variáveis não gerenciadas (ex.: `PATH`).
-   - Dessa forma o código original roda sem alterações de API: `process.env.UPSTASH_REDIS_REST_URL` contém o banco daquele app; `process.env.CRON_SECRET` contém o segredo compartilhado (channel-teams e top-teams); `process.env.SEED_SECRET` contém `TOP_TEAMS_SEED_SECRET` (ou não existe → rota desabilitada com 503). Quando o único Upstash Free do Marketplace está conectado ao projeto, os três apps usam o fallback `KV_REST_API_*` com chaves de namespace distintas (`vgc_teams`/`vgc_copies`, `vgc_new_*`, `vgc-top-teams:v1:*`); cadastrar `*_UPSTASH_REDIS_REST_*` tem prioridade e permite bancos dedicados.
+   - Dessa forma o código original roda sem alterações de API: `process.env.UPSTASH_REDIS_REST_URL` contém o banco daquele app; `process.env.CRON_SECRET` contém o segredo compartilhado (channel-teams e top-teams); `process.env.SEED_SECRET` contém `TOP_TEAMS_SEED_SECRET` (ou não existe → rota desabilitada com 503). Quando o único Upstash Free do Marketplace está conectado ao projeto, os apps usam o fallback `KV_REST_API_*` no mesmo banco físico, mas com namespaces de chave distintos: autenticação (`vgc_auth_*`, compartilhada por my-teams/channel-teams), `vgc_my_teams:<usuario>:*`, `vgc_channel:<usuario>:*` e `vgc-top-teams:v1:*`. Cadastrar `*_UPSTASH_REDIS_REST_*` tem prioridade; nesse caso `my-teams` e `channel-teams` devem apontar para o mesmo banco para manter SSO e contas visíveis ao cron do channel-teams.
 
 Os testes unitários (`tests/unit/env.test.mjs`), de fixture (`fixture-hub.test.mjs`), de output real (`real-sites.test.mjs`) e de navegador cobrem: banco certo por app, remoção de valores canônicos "envenenados", preservação de `CRON_SECRET`, `SEED_SECRET` ausente → 503, e nenhuma variável prefixada sobrando dentro da função.
 
@@ -120,12 +120,12 @@ Os testes unitários (`tests/unit/env.test.mjs`), de fixture (`fixture-hub.test.
 
 ### 2.8 Landing do Hub, 404 e manifesto (`scripts/lib/landing.mjs`, `hub/`)
 
-- `hub/index.html` é um template com placeholders (`{{HUB_NAME}}`, `{{HUB_TAGLINE}}`, `{{HUB_DESCRIPTION}}`, `{{CARDS}}`, `{{YEAR}}`, `{{VERSION}}`, `{{SITE_COUNT}}`, `{{POKEBALL}}`).
-- `renderCard` gera os cards somente para sites `live` (com `href="/<slug>/"`, título, descrição, tags, ícone SVG, accent CSS e `--i` para animação escalonada); sites `soon` aparecem como card "Em breve" sem link.
-- `hub/404.html` é o 404 do Hub (usado por rotas `status: 404`).
-- `hub/assets/styles.css`, `landing.js` e `favicon.svg` são copiados para `static/_hub/`.
+- `hub/index.html` é um template de produto com placeholders (`{{HUB_NAME}}`, `{{HUB_TAGLINE}}`, `{{HUB_DESCRIPTION}}`, `{{CARDS}}`, `{{YEAR}}`, `{{VERSION}}`, `{{SITE_COUNT}}`).
+- `renderCard` gera cards compactos (sem tags de stack): para sites `live`, um link `href="/<slug>/"` com ícone SVG, título, tagline, descrição curta, seta e `accent`/`--i`; para sites `soon`, um card "Em breve" sem link.
+- `hub/404.html` é o 404 do Hub (usado por rotas `status: 404`), também compacto.
+- `hub/assets/styles.css`, `landing.js` e `favicon.svg` são copiados para `static/_hub/`. A landing usa layout centralizado que cabe em uma tela no desktop (sem rolagem desnecessária), tipografia de produto e `prefers-reduced-motion`; `landing.js` só destaca o card sob o ponteiro.
 - `hub-manifest.json` publica: `manifestVersion`, `hub` (nome/versão/tagline/descrição), `generatedAt` e `sites` (slug, status, título, repo, commit/builtAt para live, env provide/share, endpoints com caminho/dynamic/params/maxDuration, crons). É consumido pelo poll-deploy e útil para diagnóstico/health.
-- Tudo é HTML/CSS/JS sem dependências (sem build de frontend para o Hub). O tema é escuro, responsivo e com `prefers-reduced-motion`.
+- Tudo é HTML/CSS/JS sem dependências (sem build de frontend para o Hub).
 
 ### 2.9 Verificação (`scripts/lib/verify.mjs`)
 
@@ -138,6 +138,19 @@ Os testes unitários (`tests/unit/env.test.mjs`), de fixture (`fixture-hub.test.
 - relatório de codemod (contagem de chamadas prefixadas/chaves isoladas) quando disponível.
 
 Falhas produzem mensagens claras com o site/arquivo afetado.
+
+### 2.10 Autenticação e dados por pessoa (nos repositórios originais)
+
+O Hub não implementa login: ele apenas publica as APIs e os frontends que já vêm do `vgc-my-teams` e do `vgc-channel-teams`. O `vgc-top-teams` permanece público.
+
+- **Onde está**: em cada um dos dois repositórios originais, `api/_auth.ts` concentra contas/sessões e handlers (`handleRegister`, `handleLogin`, `handleLogout`, `handleMe`, `handlePassword`), e `api/auth/{register,login,logout,me,password}.ts` são wrappers finos (`export { default }`). No build, `discoverEndpoints` ignora `_auth.ts` (prefixo `_`) e publica os wrappers como `/api/<slug>/auth/*`; o codemod prefixa `fetch('/api/auth/...')` no frontend para `/api/<slug>/auth/...`.
+- **Contas**: usuário normalizado em minúsculas (3–32 caracteres, `[a-z0-9][a-z0-9._-]*`), senha mínima de 8 caracteres com `scrypt` + sal aleatório. Chaves `vgc_auth_user:<usuario>` (criadas com `NX` para evitar corrida) e índice `vgc_auth_users` (lido pelo cron do `channel-teams` via `listUsernames()`). Sem Upstash configurado, `_auth.ts` cai em memória apenas para desenvolvimento local.
+- **Sessões**: token aleatório de 32 bytes em cookie `vgc_session` (`HttpOnly; SameSite=Lax; Path=/; Max-Age=30d` e `Secure` em produção/HTTPS). Chave `vgc_auth_session:<token>` com expiração de 30 dias; logout remove a chave e zera o cookie. Como o cookie vale para o domínio inteiro, dois apps que leem o mesmo banco `vgc_auth_*` dão SSO automático.
+- **Dados por conta**: as APIs de dados dos apps chamam `requireUser(req, res)` e usam `user.username` como namespace — `my-teams` em `vgc_my_teams:<usuario>:teams|copies`, `channel-teams` em `vgc_channel:<usuario>:channels|teams|favorites|meta|seen_videos|sync_lock`. O lock de sync do `channel-teams` também é por conta.
+- **Migração legada**: `LEGACY_OWNER = 'mauricegss'`. Na primeira leitura de cada chave pelo dono, `my-teams` copia `vgc_teams`/`vgc_copies` para `vgc_my_teams:mauricegss:*`; `channel-teams` copia `vgc_new_*` para `vgc_channel:mauricegss:*`. A cópia é não destrutiva (chaves antigas permanecem) e só ocorre para a conta `mauricegss`; outras contas começam vazias. A conta do dono deve ser criada antes de expor o endereço.
+- **Frontend**: `src/components/AuthGate.tsx` (login/cadastro, verificação de sessão via `/api/auth/me`, menu de conta com alterar senha e sair) é importado pelo `App.tsx` de cada app; o `App.tsx` foi separado em um componente interno (`TeamSpace` no my-teams, `ChannelSpace` no channel-teams) que recebe `user`/`onLogout`.
+- **Cron do channel-teams**: `GET /api/channel-teams/sync` (Bearer `CRON_SECRET`) itera `listUsernames()` e roda `runSync(username)` para cada conta com canais; `POST /api/channel-teams/sync` roda `runSync(user.username)` da sessão.
+- **Testes**: `tests/integration/real-sites.test.mjs` cobre register/login/logout/me/password, validações, isolamento entre contas, migração legada e lock/cron por usuário; `tests/integration/browser.test.mjs` cobre a tela de login e o fluxo autenticado. O Upstash falso tem um banco por app, então nos testes cada app registra suas contas separadamente; em produção o fallback `KV_*` compartilhado mantém SSO entre my-teams e channel-teams.
 
 ## 3. Rotas (`scripts/lib/routes.mjs`)
 
@@ -204,8 +217,8 @@ Servidor HTTP local que fala o protocolo REST do Upstash usado por `@upstash/red
 | `tests/unit/poll.test.mjs` | diff de commits, `pollOnce` (dry-run/hook/erros), `fetchManifest`, `remoteHead` |
 | `tests/unit/source.test.mjs` | clone git, branch, override local sem lixo, erros |
 | `tests/integration/fixture-hub.test.mjs` | Hub completo com 2 apps fixture + 1 `soon`: build, verify, rotas, APIs, env, 404, assets, fallback SPA, falha de verify |
-| `tests/integration/real-sites.test.mjs` | output real dos 3 apps: landing, assets, deep links, CRUD/favoritos/seed/health/evento dinâmico, locks de sync, `CRON_SECRET`, isolamento por banco, seed desabilitado sem segredo |
-| `tests/integration/browser.test.mjs` | navegação real (Chrome/Edge via `playwright-core`): landing → cards → apps, renderização, chamadas só nos namespaces corretos, favoritar/desfavoritar via UI, deep link SPA, sem sync automático indevido |
+| `tests/integration/real-sites.test.mjs` | output real dos 3 apps: landing, assets, deep links, CRUD/favoritos/seed/health/evento dinâmico, locks de sync, `CRON_SECRET`, isolamento por banco, seed desabilitado sem segredo, auth por app (register/login/logout/me/password), dados por conta e migração legada para `mauricegss` |
+| `tests/integration/browser.test.mjs` | navegação real (Chrome/Edge via `playwright-core`): landing → cards → apps (gate de login e fluxo autenticado), renderização, chamadas só nos namespaces corretos, favoritar/desfavoritar via UI, deep link SPA, sem sync automático indevido |
 | `tests/workflows/workflows.test.mjs` | workflows de CI e poll-deploy, scripts do package.json, `vercel.json` e presença da documentação |
 
 `tests/integration/*` exige `.vercel/output` (rode `npm run build` antes); no CI (`HUB_REAL_TEST=1`) a ausência é erro. Os testes evitam chamadas de rede aos provedores externos: para validar o caminho autenticado do sync, pré-colocam o lock de sincronização no Redis falso, o que faz o handler responder `409 locked` sem sair para a rede.
@@ -219,6 +232,7 @@ Servidor HTTP local que fala o protocolo REST do Upstash usado por `@upstash/red
 - **Crons no Hobby**: o limite é 2 crons por projeto e 1x/dia por cron; o agendamento pode atrasar até ~59 min. As expressões são fixas (`0 6` e `30 6`) para evitar colisão de horário e ficar dentro do limite. O sync manual (`POST`) continua disponível em ambos os apps.
 - **Limitação do `channel-teams` (frames)**: o código original usa `yt-dlp.exe` (binário Windows) e grava imagens em `public/frames` para servir em `/frames/...`. Em funções serverless Linux da Vercel não há binário compatível nem filesystem persistente/gravável servido como estático. O Hub mantém o código original, a rota de sync e o rewrite `/frames/*` → `/channel-teams/frames/*`, mas a geração/entrega de novos frames depende de uma mudança no app original (ex.: armazenar em objeto externo). Os testes não mascaram isso.
 - **Limitação do `top-teams`**: o primeiro `GET /api/top-teams/events` grava o seed versionado no Upstash e responde `storage: 'bundled'`; chamadas seguintes leem do banco (`storage: 'upstash'`). O seed tem `syncedAt` antigo e o frontend pode disparar `POST /api/top-teams/sync` quando `stale`; em produção o cron diário e o lock limitam a frequência. Nos testes de navegador o payload é marcado como fresco para não sair à rede.
+- **Autenticação (R$ 0 e escopo)**: login por usuário/senha sem e-mail/recuperação de senha (redefinição só manualmente no Upstash), sem rate limit próprio contra força bruta e com sessão de 30 dias revogável no logout. A conta `mauricegss` herda os dados legados; o cookie `vgc_session` vale no domínio inteiro e o SSO efetivo depende de my-teams e channel-teams lerem o mesmo banco Upstash (`vgc_auth_*`), o que acontece no fallback `KV_*` compartilhado. O isolamento entre contas é por chave de usuário, não por banco físico.
 - **Dependência de serviços externos**: os builds precisam acessar GitHub e o npm registry (Vercel/CI têm rede). Os syncs precisam de YouTube, Victory Road e Poképastes; indisponibilidade gera erros 500/registrados pelo app original, sem intervenção do Hub.
 - **Latência do auto-deploy**: até ~30 min de poll + atraso do agendador do GitHub Actions + build (minutos). Para publicar imediatamente, rode o workflow manualmente ou faça um push direto no repositório do Hub (o CI não faz deploy; a integração Git da Vercel faz).
 - **O que ainda pode ser melhorado**: cache de dependências entre builds, `cleanup` de `vendor/` ao final (opcional), teste de contrato dos endpoints originais, e migração do pipeline de frames para storage externo quando o app original permitir.

@@ -234,7 +234,7 @@ export async function verifyOutput({ outputDir, registry, report, log = () => {}
     const handlerFile = path.join(funcDir, vc.handler ?? 'index.mjs');
     if (!ok(await pathExists(handlerFile), `${path.relative(output, funcDir)}: handler "${vc.handler}" ausente`)) continue;
     const handlerText = await readIfExists(handlerFile);
-    ok(Boolean(handlerText && handlerText.includes('VGC Hub') && handlerText.includes('process.env[source]')), `${path.relative(output, funcDir)}: banner de isolamento de ambiente ausente no bundle`);
+    ok(Boolean(handlerText && handlerText.includes('VGC Project Hub') && handlerText.includes('process.env[source]')), `${path.relative(output, funcDir)}: banner de isolamento de ambiente ausente no bundle`);
     const size = await dirSize(funcDir);
     ok(size <= MAX_FUNCTION_BYTES, `${path.relative(output, funcDir)}: ${(size / 1024 / 1024).toFixed(1)} MB excede 250 MB do Hobby`);
   }

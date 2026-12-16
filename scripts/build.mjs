@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Build do VGC Hub.
+ * Build do VGC Project Hub.
  *
  * Para cada site "live" do registro:
  *   1. clona o repositório original para vendor/<slug>/ (cópia temporária);

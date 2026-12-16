@@ -105,6 +105,14 @@ const teamFixture = {
   extractedAt: '2026-12-12T12:05:00.000Z',
 };
 
+/** Registra uma conta via API; o cookie fica no contexto (compartilhado com a página). */
+async function registerInContext(context, slug, username, password = 'senha-teste-123') {
+  const res = await context.request.post(`${baseUrl}/api/${slug}/auth/register`, {
+    data: { username, password },
+  });
+  assert.equal(res.status(), 201, `${slug}: registro de ${username}`);
+}
+
 /** Instrumenta a página: coleta chamadas /api/ e erros de runtime. */
 function trackPage(page) {
   const apiRequests = [];
@@ -220,7 +228,7 @@ realTest('landing do Hub abre no navegador e os cards navegam para cada app', as
   const page = await context.newPage();
   try {
     await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
-    assert.match(await page.title(), /VGC Hub/);
+    assert.match(await page.title(), /VGC Project Hub/);
     for (const slug of ['my-teams', 'channel-teams', 'top-teams']) {
       await page.locator(`a[href="/${slug}/"]`).first().waitFor({ state: 'visible' });
     }
@@ -231,7 +239,8 @@ realTest('landing do Hub abre no navegador e os cards navegam para cada app', as
       page.locator('a[href="/channel-teams/"]').first().click(),
     ]);
     assert.match(await page.title(), /VGC Channel Teams/);
-    await page.getByText('Feed de times').waitFor();
+    // channel-teams guarda dados pessoais: sem login, mostra a tela de acesso.
+    await page.getByText('Entre para acessar seus dados.').waitFor();
 
     // Card do top-teams.
     await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
@@ -245,9 +254,24 @@ realTest('landing do Hub abre no navegador e os cards navegam para cada app', as
   }
 });
 
-realTest('my-teams renderiza no navegador e só chama APIs /api/my-teams/', async (t) => {
+realTest('meus-times: tela de login aparece sem sessão', async (t) => {
   if (!browser) return t.skip(browserSkipReason);
   const context = await browser.newContext();
+  const page = await context.newPage();
+  try {
+    await page.goto(`${baseUrl}/my-teams/`, { waitUntil: 'networkidle' });
+    await page.getByText('Entre para acessar seus dados.').waitFor();
+    await page.getByRole('button', { name: 'Criar conta' }).first().waitFor();
+    assert.equal(await page.title(), 'VGC My Teams');
+  } finally {
+    await context.close();
+  }
+});
+
+realTest('my-teams logado renderiza no navegador e só chama APIs /api/my-teams/', async (t) => {
+  if (!browser) return t.skip(browserSkipReason);
+  const context = await browser.newContext();
+  await registerInContext(context, 'my-teams', 'mauricegss');
   const page = await context.newPage();
   const tracker = trackPage(page);
   try {
@@ -260,10 +284,11 @@ realTest('my-teams renderiza no navegador e só chama APIs /api/my-teams/', asyn
     assert.equal(teamsResponse.status(), 200);
     await page.waitForLoadState('networkidle');
 
-    assert.equal(await page.title(), 'VGC Team Space');
+    assert.equal(await page.title(), 'VGC My Teams');
     const text = await page.locator('#root').innerText();
     assert.ok(text.length > 20, 'app deveria renderizar conteúdo');
     assert.ok(text.includes('Banco de Times'), 'título da coluna de times');
+    assert.ok(text.includes('@mauricegss'), 'menu da conta no cabeçalho');
     // O app usa base /my-teams/ para seus assets.
     const scripts = await page.locator('script[src]').evaluateAll((nodes) =>
       nodes.map((node) => node.getAttribute('src')),
@@ -285,6 +310,7 @@ realTest('my-teams renderiza no navegador e só chama APIs /api/my-teams/', asyn
 realTest('channel-teams renderiza dados do Redis e favoritar/desfavoritar funciona ponta a ponta', async (t) => {
   if (!browser) return t.skip(browserSkipReason);
   const context = await browser.newContext();
+  await registerInContext(context, 'channel-teams', 'mauricegss');
   const page = await context.newPage();
   const tracker = trackPage(page);
   try {
@@ -312,7 +338,7 @@ realTest('channel-teams renderiza dados do Redis e favoritar/desfavoritar funcio
     ]);
     assert.equal(favResponse.status(), 200);
     await page.locator('button[title="Remover dos favoritos"]').first().waitFor();
-    const favorites = getJson('channel-teams', 'vgc_new_favorites');
+    const favorites = getJson('channel-teams', 'vgc_channel:mauricegss:favorites');
     assert.deepEqual(favorites.map((team) => team.id), [teamFixture.id]);
 
     // Remover dos favoritos: DELETE /api/channel-teams/favorites?id=...
@@ -329,7 +355,7 @@ realTest('channel-teams renderiza dados do Redis e favoritar/desfavoritar funcio
     await page.waitForFunction(
       () => !document.querySelector('button[title="Remover dos favoritos"]'),
     );
-    assert.deepEqual(getJson('channel-teams', 'vgc_new_favorites'), []);
+    assert.deepEqual(getJson('channel-teams', 'vgc_channel:mauricegss:favorites'), []);
 
     tracker.assertOnlySiteApi('channel-teams');
     tracker.assertApiOk();

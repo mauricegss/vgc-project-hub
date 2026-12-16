@@ -58,6 +58,34 @@ const postJson = (urlPath, value, headers = {}) =>
     body: JSON.stringify(value),
   });
 
+const registerCookie = async (slug, username, password = 'senha-de-teste-123') => {
+  const res = await postJson(`/api/${slug}/auth/register`, { username, password });
+  assert.equal(res.status, 201, `${slug}: registro de ${username}`);
+  assert.equal(res.body.user.username, username);
+  const setCookie = res.response.headers.get('set-cookie') ?? '';
+  assert.match(setCookie, /^vgc_session=[a-f0-9]{64};/);
+  assert.match(setCookie, /HttpOnly/i);
+  assert.match(setCookie, /SameSite=Lax/i);
+  assert.match(setCookie, /Path=\//);
+  assert.match(setCookie, /Max-Age=2592000/);
+  return setCookie.split(';')[0];
+};
+
+const authed = (cookie, init = {}) => ({
+  ...init,
+  headers: { ...(init.headers ?? {}), cookie },
+});
+
+const postJsonAuthed = (urlPath, value, cookie) =>
+  json(
+    urlPath,
+    authed(cookie, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(value),
+    }),
+  );
+
 const setJson = (db, key, value) => {
   fake.store(db).values.set(key, { value: JSON.stringify(value) });
 };
@@ -147,7 +175,7 @@ realTest('landing, assets do Hub, manifesto, redirects e 404', async () => {
   assert.match(manifestRes.headers.get('content-type'), /application\/json/);
   const servedManifest = await manifestRes.json();
   assert.equal(servedManifest.manifestVersion, 1);
-  assert.equal(servedManifest.hub.name, 'VGC Hub');
+  assert.equal(servedManifest.hub.name, 'VGC Project Hub');
   assert.deepEqual(
     servedManifest.sites.map((site) => site.slug),
     ['my-teams', 'channel-teams', 'top-teams'],
@@ -210,7 +238,7 @@ realTest('landing, assets do Hub, manifesto, redirects e 404', async () => {
 
 realTest('os três sites abrem em /slug/, assets carregam, deep links servem o index do app', async () => {
   const expectedTitles = {
-    'my-teams': 'VGC Team Space',
+    'my-teams': 'VGC My Teams',
     'channel-teams': 'VGC Channel Teams',
     'top-teams': 'VGC Top Teams',
   };
@@ -277,64 +305,233 @@ realTest('os três sites abrem em /slug/, assets carregam, deep links servem o i
   assert.ok((await robots.text()).length > 0);
 });
 
-realTest('my-teams: API preserva CRUD, validações, erros e usa só o banco my-teams', async () => {
-  const empty = await json('/api/my-teams/teams');
-  assert.equal(empty.status, 200);
-  assert.deepEqual(empty.body, []);
+realTest('my-teams: auth, CRUD, validações, isolamento por conta e migração legada', async () => {
+  // Sem sessão: 401 nas APIs de dados; método inválido continua 405.
+  for (const [method, path] of [
+    ['GET', '/api/my-teams/teams'],
+    ['GET', '/api/my-teams/copies'],
+    ['POST', '/api/my-teams/teams'],
+    ['POST', '/api/my-teams/copies'],
+  ]) {
+    const unauth = await json(
+      path,
+      method === 'POST'
+        ? { method, headers: { 'content-type': 'application/json' }, body: '[]' }
+        : {},
+    );
+    assert.equal(unauth.status, 401, `${method} ${path} sem sessão`);
+  }
+  assert.equal((await json('/api/my-teams/teams', { method: 'PUT' })).status, 405);
+
+  // Cadastro: validação de usuário/senha.
+  const badUser = await postJson('/api/my-teams/auth/register', {
+    username: 'a',
+    password: 'senha-de-teste-123',
+  });
+  assert.equal(badUser.status, 400);
+  const badPass = await postJson('/api/my-teams/auth/register', {
+    username: 'tester',
+    password: 'curta',
+  });
+  assert.equal(badPass.status, 400);
+  assert.equal((await json('/api/my-teams/auth/login')).status, 405);
+
+  // Dados legados (sem dono) + conta do dono: migram na primeira leitura.
+  const legacyTeams = [{ id: 'legado-1', name: 'Time Legado' }];
+  const legacyCopies = { 'legado-1': 3 };
+  setJson('my-teams', 'vgc_teams', legacyTeams);
+  setJson('my-teams', 'vgc_copies', legacyCopies);
+
+  const ownerCookie = await registerCookie('my-teams', 'mauricegss');
+  const ownerTeams = await json('/api/my-teams/teams', authed(ownerCookie));
+  assert.equal(ownerTeams.status, 200);
+  assert.deepEqual(ownerTeams.body, legacyTeams);
+  assert.deepEqual(getJson('my-teams', 'vgc_my_teams:mauricegss:teams'), legacyTeams);
+  const ownerCopies = await json('/api/my-teams/copies', authed(ownerCookie));
+  assert.equal(ownerCopies.status, 200);
+  assert.deepEqual(ownerCopies.body, legacyCopies);
+  assert.deepEqual(getJson('my-teams', 'vgc_my_teams:mauricegss:copies'), legacyCopies);
+
+  // Conta nova: duplicado bloqueia e os dados começam vazios.
+  const duplicate = await postJson('/api/my-teams/auth/register', {
+    username: 'mauricegss',
+    password: 'outra-senha-123',
+  });
+  assert.equal(duplicate.status, 409);
+  const testerCookie = await registerCookie('my-teams', 'tester');
+  assert.deepEqual((await json('/api/my-teams/teams', authed(testerCookie))).body, []);
+  assert.deepEqual((await json('/api/my-teams/copies', authed(testerCookie))).body, {});
 
   const teams = [
     { id: 'time-1', name: 'Time Um', pokemon: [{ name: 'Pikachu' }] },
     { id: 'time-2', name: 'Time Dois', pokemon: [] },
   ];
-  const saved = await postJson('/api/my-teams/teams', teams);
+  const saved = await postJsonAuthed('/api/my-teams/teams', teams, testerCookie);
   assert.equal(saved.status, 200);
   assert.deepEqual(saved.body, { ok: true });
 
-  const loaded = await json('/api/my-teams/teams');
+  const loaded = await json('/api/my-teams/teams', authed(testerCookie));
   assert.equal(loaded.status, 200);
   assert.deepEqual(loaded.body, teams);
+  assert.deepEqual(getJson('my-teams', 'vgc_my_teams:tester:teams'), teams);
+  // O dono continua com os dados dele.
+  assert.deepEqual(getJson('my-teams', 'vgc_my_teams:mauricegss:teams'), legacyTeams);
+  assert.ok(!hasKey('channel-teams', 'vgc_my_teams:tester:teams'));
+  assert.ok(!hasKey('top-teams', 'vgc_my_teams:tester:teams'));
 
-  assert.deepEqual(getJson('my-teams', 'vgc_teams'), teams);
-  assert.ok(!hasKey('channel-teams', 'vgc_teams'));
-  assert.ok(!hasKey('top-teams', 'vgc_teams'));
-
-  const invalid = await postJson('/api/my-teams/teams', { not: 'an array' });
+  const invalid = await postJsonAuthed('/api/my-teams/teams', { not: 'an array' }, testerCookie);
   assert.equal(invalid.status, 400);
   assert.deepEqual(invalid.body, { error: 'Payload must be an array.' });
 
-  const notAllowed = await json('/api/my-teams/teams', { method: 'PUT' });
+  const notAllowed = await json('/api/my-teams/teams', authed(testerCookie, { method: 'DELETE' }));
   assert.equal(notAllowed.status, 405);
   assert.deepEqual(notAllowed.body, { error: 'Method not allowed' });
 
-  // copies: GET devolve objeto (ou {}), POST grava JSON.
-  const copiesEmpty = await json('/api/my-teams/copies');
-  assert.equal(copiesEmpty.status, 200);
-  assert.deepEqual(copiesEmpty.body, {});
-
+  // copies: GET devolve objeto, POST grava JSON por conta.
   const copiesPayload = { 'time-1': 2, 'time-2': 0 };
-  const copiesSaved = await postJson('/api/my-teams/copies', copiesPayload);
+  const copiesSaved = await postJsonAuthed('/api/my-teams/copies', copiesPayload, testerCookie);
   assert.equal(copiesSaved.status, 200);
   assert.deepEqual(copiesSaved.body, { ok: true });
-  assert.deepEqual((await json('/api/my-teams/copies')).body, copiesPayload);
-  assert.deepEqual(getJson('my-teams', 'vgc_copies'), copiesPayload);
-
-  const copiesNotAllowed = await json('/api/my-teams/copies', { method: 'DELETE' });
+  assert.deepEqual((await json('/api/my-teams/copies', authed(testerCookie))).body, copiesPayload);
+  assert.deepEqual(getJson('my-teams', 'vgc_my_teams:tester:copies'), copiesPayload);
+  const copiesNotAllowed = await json(
+    '/api/my-teams/copies',
+    authed(testerCookie, { method: 'DELETE' }),
+  );
   assert.equal(copiesNotAllowed.status, 405);
+
+  // Sessão: me, login, troca de senha e logout.
+  const authCookie = await registerCookie('my-teams', 'authcheck', 'senha-original-123');
+  const me = await json('/api/my-teams/auth/me', authed(authCookie));
+  assert.equal(me.status, 200);
+  assert.equal(me.body.user.username, 'authcheck');
+
+  const wrongLogin = await postJson('/api/my-teams/auth/login', {
+    username: 'authcheck',
+    password: 'senha-errada-123',
+  });
+  assert.equal(wrongLogin.status, 401);
+  const login = await postJson('/api/my-teams/auth/login', {
+    username: 'authcheck',
+    password: 'senha-original-123',
+  });
+  assert.equal(login.status, 200);
+  const loginCookie = (login.response.headers.get('set-cookie') ?? '').split(';')[0];
+  assert.match(loginCookie, /^vgc_session=[a-f0-9]{64}$/);
+
+  const changed = await postJsonAuthed(
+    '/api/my-teams/auth/password',
+    { currentPassword: 'senha-original-123', newPassword: 'senha-nova-456' },
+    loginCookie,
+  );
+  assert.equal(changed.status, 200);
+  assert.equal(
+    (
+      await postJson('/api/my-teams/auth/login', {
+        username: 'authcheck',
+        password: 'senha-original-123',
+      })
+    ).status,
+    401,
+  );
+  assert.equal(
+    (
+      await postJson('/api/my-teams/auth/login', {
+        username: 'authcheck',
+        password: 'senha-nova-456',
+      })
+    ).status,
+    200,
+  );
+
+  const logout = await json('/api/my-teams/auth/logout', authed(loginCookie, { method: 'POST' }));
+  assert.equal(logout.status, 200);
+  assert.match(logout.response.headers.get('set-cookie') ?? '', /Max-Age=0/);
+  assert.equal((await json('/api/my-teams/auth/me', authed(loginCookie))).status, 401);
 });
 
-realTest('channel-teams: canais, times, favoritos e lock de sync preservam o comportamento original', async () => {
-  // Listas vazias iniciais.
-  assert.deepEqual((await json('/api/channel-teams/channels')).body, {
-    channels: [],
-    meta: {},
-  });
-  assert.deepEqual((await json('/api/channel-teams/teams')).body, { teams: [] });
-  assert.deepEqual((await json('/api/channel-teams/favorites')).body, { favorites: [] });
+realTest('channel-teams: auth, migração legada, isolamento por conta e regras de sync', async () => {
+  // Sem sessão: 401 nas APIs de dados e no sync manual.
+  assert.equal((await json('/api/channel-teams/channels')).status, 401);
+  assert.equal((await json('/api/channel-teams/teams')).status, 401);
+  assert.equal((await json('/api/channel-teams/favorites')).status, 401);
+  assert.equal((await postJson('/api/channel-teams/favorites', {})).status, 401);
+  assert.equal((await json('/api/channel-teams/sync', { method: 'POST' })).status, 401);
 
-  // Favoritos: POST valida, adiciona e ordena por publishedAt desc; DELETE remove.
-  const invalidFav = await postJson('/api/channel-teams/favorites', { team: { id: 1 } });
+  // Semeia os dados legados antes de a conta do dono existir.
+  const channelA = {
+    id: 'UCcanalA',
+    name: 'Canal A',
+    handle: '@canalA',
+    url: 'https://www.youtube.com/@canalA',
+    addedAt: '2026-12-01T00:00:00.000Z',
+  };
+  const channelB = {
+    id: 'UCcanalB',
+    name: 'Canal B',
+    url: 'https://www.youtube.com/channel/UCcanalB',
+    addedAt: '2026-12-02T00:00:00.000Z',
+  };
+  const teamA = { id: 'videoA#paste1', videoId: 'videoA', channelId: 'UCcanalA', team: [] };
+  const teamB = { id: 'videoB#paste2', videoId: 'videoB', channelId: 'UCcanalB', team: [] };
+  const legacyFav = {
+    id: 'videoLegado#paste0',
+    videoId: 'videoLegado',
+    videoTitle: 'Favorito legado',
+    team: [],
+    publishedAt: '2026-12-05T10:00:00.000Z',
+  };
+  setJson('channel-teams', 'vgc_new_channels', [channelA, channelB]);
+  setJson('channel-teams', 'vgc_new_teams', [teamA, teamB]);
+  setJson('channel-teams', 'vgc_new_favorites', [legacyFav]);
+  setJson('channel-teams', 'vgc_new_seen_videos', ['videoA', 'videoB']);
+  setJson('channel-teams', 'vgc_new_meta', { lastSyncAt: '2026-12-15T06:00:00.000Z' });
+
+  const ownerCookie = await registerCookie('channel-teams', 'mauricegss');
+
+  const channels = await json('/api/channel-teams/channels', authed(ownerCookie));
+  assert.equal(channels.status, 200);
+  assert.deepEqual(channels.body.channels.map((c) => c.id), ['UCcanalA', 'UCcanalB']);
+  assert.equal(channels.body.meta.lastSyncAt, '2026-12-15T06:00:00.000Z');
+  assert.deepEqual(getJson('channel-teams', 'vgc_channel:mauricegss:channels'), [
+    channelA,
+    channelB,
+  ]);
+  assert.deepEqual(getJson('channel-teams', 'vgc_channel:mauricegss:meta'), {
+    lastSyncAt: '2026-12-15T06:00:00.000Z',
+  });
+
+  const teams = await json('/api/channel-teams/teams', authed(ownerCookie));
+  assert.equal(teams.status, 200);
+  assert.equal(teams.body.teams.length, 2);
+  const favorites = await json('/api/channel-teams/favorites', authed(ownerCookie));
+  assert.equal(favorites.status, 200);
+  assert.deepEqual(favorites.body.favorites.map((t) => t.id), [legacyFav.id]);
+
+  // Outra conta não vê nada dos dados do dono.
+  const otherCookie = await registerCookie('channel-teams', 'outro');
+  assert.deepEqual(
+    (await json('/api/channel-teams/channels', authed(otherCookie))).body,
+    { channels: [], meta: {} },
+  );
+  assert.deepEqual((await json('/api/channel-teams/teams', authed(otherCookie))).body, {
+    teams: [],
+  });
+  assert.deepEqual((await json('/api/channel-teams/favorites', authed(otherCookie))).body, {
+    favorites: [],
+  });
+
+  // Favoritos: valida, adiciona, ordena e remove — só na conta do dono.
+  const invalidFav = await postJsonAuthed(
+    '/api/channel-teams/favorites',
+    { team: { id: 1 } },
+    ownerCookie,
+  );
   assert.equal(invalidFav.status, 400);
-  const noBodyFav = await json('/api/channel-teams/favorites', { method: 'POST' });
+  const noBodyFav = await json(
+    '/api/channel-teams/favorites',
+    authed(ownerCookie, { method: 'POST' }),
+  );
   assert.equal(noBodyFav.status, 400);
 
   const favOld = {
@@ -352,88 +549,81 @@ realTest('channel-teams: canais, times, favoritos e lock de sync preservam o com
     publishedAt: '2026-12-12T10:00:00.000Z',
   };
 
-  const addOld = await postJson('/api/channel-teams/favorites', { team: favOld });
+  const addOld = await postJsonAuthed('/api/channel-teams/favorites', { team: favOld }, ownerCookie);
   assert.equal(addOld.status, 200);
-  assert.deepEqual(addOld.body.favorites.map((t) => t.id), [favOld.id]);
+  assert.deepEqual(addOld.body.favorites.map((t) => t.id), [favOld.id, legacyFav.id]);
 
-  const addNew = await postJson('/api/channel-teams/favorites', { team: favNew });
+  const addNew = await postJsonAuthed('/api/channel-teams/favorites', { team: favNew }, ownerCookie);
   assert.equal(addNew.status, 200);
-  assert.deepEqual(addNew.body.favorites.map((t) => t.id), [favNew.id, favOld.id]);
+  assert.deepEqual(addNew.body.favorites.map((t) => t.id), [favNew.id, favOld.id, legacyFav.id]);
 
-  const addDuplicate = await postJson('/api/channel-teams/favorites', { team: favOld });
+  const addDuplicate = await postJsonAuthed(
+    '/api/channel-teams/favorites',
+    { team: favOld },
+    ownerCookie,
+  );
   assert.equal(addDuplicate.status, 200);
-  assert.equal(addDuplicate.body.favorites.length, 2);
+  assert.equal(addDuplicate.body.favorites.length, 3);
+  assert.deepEqual(getJson('channel-teams', 'vgc_channel:mauricegss:favorites'), [
+    favNew,
+    favOld,
+    legacyFav,
+  ]);
 
-  assert.deepEqual(getJson('channel-teams', 'vgc_new_favorites'), [favNew, favOld]);
-
-  const delFavNoId = await json('/api/channel-teams/favorites', { method: 'DELETE' });
+  const delFavNoId = await json(
+    '/api/channel-teams/favorites',
+    authed(ownerCookie, { method: 'DELETE' }),
+  );
   assert.equal(delFavNoId.status, 400);
   const delFav = await json(
     `/api/channel-teams/favorites?id=${encodeURIComponent(favOld.id)}`,
-    { method: 'DELETE' },
+    authed(ownerCookie, { method: 'DELETE' }),
   );
   assert.equal(delFav.status, 200);
-  assert.deepEqual(delFav.body.favorites.map((t) => t.id), [favNew.id]);
-  const favNotAllowed = await json('/api/channel-teams/favorites', { method: 'PUT' });
+  assert.deepEqual(delFav.body.favorites.map((t) => t.id), [favNew.id, legacyFav.id]);
+  const favNotAllowed = await json(
+    '/api/channel-teams/favorites',
+    authed(ownerCookie, { method: 'PUT' }),
+  );
   assert.equal(favNotAllowed.status, 405);
 
-  // Canais/times: semeia o banco do app e testa GET/DELETE (sem chamar a rede).
-  const channelA = {
-    id: 'UCcanalA',
-    name: 'Canal A',
-    handle: '@canalA',
-    url: 'https://www.youtube.com/@canalA',
-    addedAt: '2026-12-01T00:00:00.000Z',
-  };
-  const channelB = {
-    id: 'UCcanalB',
-    name: 'Canal B',
-    url: 'https://www.youtube.com/channel/UCcanalB',
-    addedAt: '2026-12-02T00:00:00.000Z',
-  };
-  const teamA = { id: 'videoA#paste1', videoId: 'videoA', channelId: 'UCcanalA', team: [] };
-  const teamB = { id: 'videoB#paste2', videoId: 'videoB', channelId: 'UCcanalB', team: [] };
-  setJson('channel-teams', 'vgc_new_channels', [channelA, channelB]);
-  setJson('channel-teams', 'vgc_new_teams', [teamA, teamB]);
-  setJson('channel-teams', 'vgc_new_seen_videos', ['videoA', 'videoB']);
-  setJson('channel-teams', 'vgc_new_meta', { lastSyncAt: '2026-12-15T06:00:00.000Z' });
-  const blankFavorites = await json('/api/channel-teams/favorites');
-  assert.ok(Array.isArray(blankFavorites.body.favorites));
-
-  const channels = await json('/api/channel-teams/channels');
-  assert.equal(channels.status, 200);
-  assert.deepEqual(channels.body.channels.map((c) => c.id), ['UCcanalA', 'UCcanalB']);
-  assert.equal(channels.body.meta.lastSyncAt, '2026-12-15T06:00:00.000Z');
-
-  const teams = await json('/api/channel-teams/teams');
-  assert.equal(teams.status, 200);
-  assert.equal(teams.body.teams.length, 2);
-
-  const badAdd = await postJson('/api/channel-teams/channels', {});
+  // Canais/times: validações, remoção em cascata e chaves por conta.
+  const badAdd = await postJsonAuthed('/api/channel-teams/channels', {}, ownerCookie);
   assert.equal(badAdd.status, 400);
   assert.ok(badAdd.body.error);
 
-  const delNoId = await json('/api/channel-teams/channels', { method: 'DELETE' });
+  const delNoId = await json(
+    '/api/channel-teams/channels',
+    authed(ownerCookie, { method: 'DELETE' }),
+  );
   assert.equal(delNoId.status, 400);
 
-  const delChannel = await json('/api/channel-teams/channels?id=UCcanalA', {
-    method: 'DELETE',
-  });
+  const delChannel = await json(
+    '/api/channel-teams/channels?id=UCcanalA',
+    authed(ownerCookie, { method: 'DELETE' }),
+  );
   assert.equal(delChannel.status, 200);
   assert.deepEqual(delChannel.body, {
     channels: [channelB],
     removedTeams: 1,
   });
-  assert.deepEqual(getJson('channel-teams', 'vgc_new_channels'), [channelB]);
-  assert.deepEqual(getJson('channel-teams', 'vgc_new_teams'), [teamB]);
-  assert.deepEqual(getJson('channel-teams', 'vgc_new_seen_videos'), ['videoB']);
-  assert.deepEqual((await json('/api/channel-teams/teams')).body.teams, [teamB]);
+  assert.deepEqual(getJson('channel-teams', 'vgc_channel:mauricegss:channels'), [channelB]);
+  assert.deepEqual(getJson('channel-teams', 'vgc_channel:mauricegss:teams'), [teamB]);
+  assert.deepEqual(getJson('channel-teams', 'vgc_channel:mauricegss:seen_videos'), ['videoB']);
+  assert.deepEqual((await json('/api/channel-teams/teams', authed(ownerCookie))).body.teams, [
+    teamB,
+  ]);
+  // A migração não apaga os registros legados.
+  assert.deepEqual(getJson('channel-teams', 'vgc_new_channels'), [channelA, channelB]);
+  assert.deepEqual(getJson('channel-teams', 'vgc_new_teams'), [teamA, teamB]);
 
-  const chanNotAllowed = await json('/api/channel-teams/channels', { method: 'PUT' });
+  const chanNotAllowed = await json(
+    '/api/channel-teams/channels',
+    authed(ownerCookie, { method: 'PUT' }),
+  );
   assert.equal(chanNotAllowed.status, 405);
 
-  // Sync: sem auth = 401; com CRON_SECRET compartilhado e lock ocupado = 409
-  // (caminho de lock impede qualquer chamada de rede ao YouTube).
+  // Sync: cron exige Bearer CRON_SECRET; lock do dono devolve 409 sem rede.
   const noAuth = await json('/api/channel-teams/sync');
   assert.equal(noAuth.status, 401);
   const wrongAuth = await json('/api/channel-teams/sync', {
@@ -441,7 +631,8 @@ realTest('channel-teams: canais, times, favoritos e lock de sync preservam o com
   });
   assert.equal(wrongAuth.status, 401);
 
-  setJson('channel-teams', 'vgc_new_sync_lock', Date.now());
+  const lockKey = 'vgc_channel:mauricegss:sync_lock';
+  setJson('channel-teams', lockKey, Date.now());
   try {
     const lockedCron = await json('/api/channel-teams/sync', {
       headers: { authorization: 'Bearer cron-shared' },
@@ -449,19 +640,22 @@ realTest('channel-teams: canais, times, favoritos e lock de sync preservam o com
     assert.equal(lockedCron.status, 409);
     assert.equal(lockedCron.body.locked, true);
 
-    const lockedPost = await json('/api/channel-teams/sync', { method: 'POST' });
+    const lockedPost = await json(
+      '/api/channel-teams/sync',
+      authed(ownerCookie, { method: 'POST' }),
+    );
     assert.equal(lockedPost.status, 409);
     assert.equal(lockedPost.body.locked, true);
   } finally {
-    fake.store('channel-teams').values.delete('vgc_new_sync_lock');
+    fake.store('channel-teams').values.delete(lockKey);
   }
 
   const syncNotAllowed = await json('/api/channel-teams/sync', { method: 'PUT' });
   assert.equal(syncNotAllowed.status, 405);
 
   // Nada disso tocou os bancos dos outros apps.
-  assert.ok(!hasKey('my-teams', 'vgc_new_channels'));
-  assert.ok(!hasKey('top-teams', 'vgc_new_channels'));
+  assert.ok(!hasKey('my-teams', 'vgc_channel:mauricegss:channels'));
+  assert.ok(!hasKey('top-teams', 'vgc_channel:mauricegss:channels'));
 });
 
 realTest('top-teams: seed automático, health, evento dinâmico, seed protegido e sync com cron', async () => {

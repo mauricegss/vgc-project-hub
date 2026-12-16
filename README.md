@@ -1,4 +1,4 @@
-# VGC Hub
+# VGC Project Hub
 
 Um único projeto Vercel que publica três aplicações Vite independentes em um só domínio, cada uma no seu caminho:
 
@@ -8,21 +8,21 @@ Um único projeto Vercel que publica três aplicações Vite independentes em um
 | VGC Channel Teams | `https://<seu-hub>.vercel.app/channel-teams/` | [mauricegss/vgc-channel-teams](https://github.com/mauricegss/vgc-channel-teams) |
 | VGC Top Teams | `https://<seu-hub>.vercel.app/top-teams/` | [mauricegss/vgc-top-teams](https://github.com/mauricegss/vgc-top-teams) |
 
-O Hub **não copia código dos apps para o repositório**: a cada build ele clona os três repositórios originais, adapta o mínimo necessário em cópias temporárias (`vendor/`, ignorado pelo Git), compila cada um com o seu próprio Vite e publica tudo em `.vercel/output` usando a **Build Output API** da Vercel. Cada app continua com o seu repositório, as suas dependências, o seu Visual e o seu banco Upstash Redis — o Hub centraliza somente a integração.
+O Hub **não copia código dos apps para o repositório**: a cada build ele clona os três repositórios originais, adapta o mínimo necessário em cópias temporárias (`vendor/`, ignorado pelo Git), compila cada um com o seu próprio Vite e publica tudo em `.vercel/output` usando a **Build Output API** da Vercel. Cada app continua com o seu repositório, as suas dependências, o seu visual e os seus dados — o Hub centraliza somente a integração.
 
-O `vgc-my-teams` passa a ser servido pelo Hub; os três repositórios originais continuam existindo e não são alterados.
+O `vgc-my-teams` passa a ser servido pelo Hub; os três repositórios originais continuam existindo e não são alterados. O login e o armazenamento por pessoa foram implementados **dentro dos repositórios originais** (`vgc-my-teams` e `vgc-channel-teams`); o `vgc-top-teams` continua público, sem login.
 
 ## Como funciona (visão geral)
 
 ```
 Usuário ──► https://<hub>.vercel.app/
-              ├── /                    landing do Hub (cards para os 3 apps)
+              ├── /                    landing compacta do Hub (3 cards)
               ├── /_hub/*             CSS/JS/favicon da landing
-              ├── /my-teams/*         app 1 (Vite base /my-teams/)
-              ├── /channel-teams/*    app 2 (Vite base /channel-teams/)
-              ├── /top-teams/*        app 3 (Vite base /top-teams/)
-              ├── /api/my-teams/*     funções do app 1 (namespace próprio)
-              ├── /api/channel-teams/* funções do app 2
+              ├── /my-teams/*         app 1 (Vite base /my-teams/) — login
+              ├── /channel-teams/*    app 2 (Vite base /channel-teams/) — login
+              ├── /top-teams/*        app 3 (Vite base /top-teams/) — público
+              ├── /api/my-teams/*     funções do app 1 (inclui /api/my-teams/auth/*)
+              ├── /api/channel-teams/* funções do app 2 (inclui /api/channel-teams/auth/*)
               ├── /api/top-teams/*    funções do app 3
               ├── /frames/*           caminho legado reescrito p/ /channel-teams/frames/*
               └── /*                  404 do Hub
@@ -32,7 +32,7 @@ Build do Hub (Vercel ou local):
   → codemod no frontend (prefixo /api/<slug>/ + namespace de storage)
   → npm ci/install + build do app com --base=/<slug>/
   → copia dist para static/<slug>/ e ajusta assets de public/
-  → empacota cada handler de api/ como função Vercel + banner de ambiente
+  → empacota cada handler de api/ (inclusive api/auth/*) como função Vercel + banner de ambiente
   → gera landing, 404, /hub-manifest.json e config.json (rotas + crons)
 ```
 
@@ -42,6 +42,22 @@ Build do Hub (Vercel ou local):
 - `/<slug>/...` é servido pelos arquivos estáticos do app; qualquer rota interna (deep link, refresh) cai no `index.html` daquele app (fallback SPA por site, sem vazar para outro app).
 - `/api/<slug>/...` só atende os endpoints daquele app; rota de API desconhecida devolve o 404 do Hub (nunca o `index.html` de outro app).
 - `/` e `/_hub/*` são a landing e os assets próprios do Hub.
+
+### Login e dados por pessoa
+
+O `my-teams` e o `channel-teams` exigem login para acessar os dados; o `top-teams` continua público. A implementação vive nos repositórios originais (não no Hub):
+
+- **API** (`api/_auth.ts` + `api/auth/{register,login,logout,me,password}.ts` em cada app): o build descobre as rotas e publica `/api/<slug>/auth/*`. `api/_auth.ts` é auxiliar (prefixo `_`) e não vira endpoint.
+- **Senhas**: `scrypt` + sal aleatório por conta; a senha nunca é guardada em texto puro.
+- **Sessão**: token aleatório em cookie `vgc_session` com `HttpOnly`, `SameSite=Lax`, `Secure` em produção, `Path=/` (vale nos dois apps do domínio) e validade de 30 dias. Logout apaga a sessão no banco e limpa o cookie; alterar a senha exige a senha atual.
+- **Contas e sessões no Redis**: `vgc_auth_user:<usuario>`, `vgc_auth_session:<token>` e o índice `vgc_auth_users` (usado pelo cron do `channel-teams` para sincronizar cada conta com canais).
+- **Dados por pessoa**:
+  - `my-teams`: `vgc_my_teams:<usuario>:teams` e `vgc_my_teams:<usuario>:copies`;
+  - `channel-teams`: `vgc_channel:<usuario>:channels|teams|favorites|meta|seen_videos|sync_lock`;
+  - `top-teams`: `vgc-top-teams:v1:*` (público, sem conta).
+- **Migração dos dados atuais**: os registros legados (`vgc_teams`, `vgc_copies`, `vgc_new_*`) são copiados de forma **não destrutiva** para a conta `mauricegss` na primeira leitura feita por ela. Contas novas começam vazias. Para herdar os dados atuais, a conta `mauricegss` precisa existir (crie-a antes de divulgar o link; ela é o dono legado).
+- **SSO**: o cookie vale no domínio inteiro, mas as contas ficam no Upstash acessado pelo app. No modo padrão (Upstash compartilhado via fallback `KV_*`) `my-teams` e `channel-teams` leem o mesmo banco `vgc_auth_*`, então entrar por um app já autentica no outro — e o cron do `channel-teams` e os dados por pessoa funcionam de forma consistente. Se usar bancos dedicados, `my-teams` e `channel-teams` devem apontar para o **mesmo** banco Upstash; o `top-teams` pode ter outro.
+- **Frontend**: `AuthGate` + menu de conta (`AccountButton`, alterar senha/sair) ficam em `src/components/AuthGate.tsx` de cada app; o Hub só prefixa as chamadas `/api/auth/*` no build.
 
 ### APIs e isolamento de ambiente
 
@@ -61,23 +77,18 @@ Como a Vercel entrega todas as variáveis do projeto a todas as funções, o Hub
 
 Os detalhes estão em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) e o modelo de variáveis em [.env.example](.env.example).
 
-### Upstash Redis: um banco por app (recomendado) ou fallback gerenciado
+### Upstash Redis: banco compartilhado (R$ 0) ou dedicado
 
-O ideal é usar **três bancos Upstash Redis independentes** (o grátis serve) e cadastrar URL + token de cada um no prefixo do app correspondente:
+O modelo padrão (e o que está em produção) usa **um único Upstash Free** compartilhado pelos três apps via fallback gerenciado `KV_REST_API_URL`/`KV_REST_API_TOKEN`. Cada app só acessa as suas chaves, que não colidem:
 
-- `my-teams`: `MY_TEAMS_UPSTASH_REDIS_REST_URL` / `MY_TEAMS_UPSTASH_REDIS_REST_TOKEN`
-- `channel-teams`: `CHANNEL_TEAMS_UPSTASH_REDIS_REST_URL` / `CHANNEL_TEAMS_UPSTASH_REDIS_REST_TOKEN`
-- `top-teams`: `TOP_TEAMS_UPSTASH_REDIS_REST_URL` / `TOP_TEAMS_UPSTASH_REDIS_REST_TOKEN`
-
-Se o time da Vercel já tiver esgotado o único Upstash Free do Marketplace, o Hub também aceita o banco conectado ao projeto via integração (variáveis gerenciadas `KV_REST_API_URL`/`KV_REST_API_TOKEN`, ou `<PREFIXO>_KV_REST_API_*` quando o recurso usa prefixo) como **fallback**, com prioridade para as variáveis `*_UPSTASH_REDIS_REST_*` acima. Nesse modo os três apps compartilham o mesmo banco, mas cada um só acessa as suas próprias chaves, que não colidem:
-
-- `my-teams`: `vgc_teams`, `vgc_copies`
-- `channel-teams`: `vgc_new_*` (canais, times, favoritos, meta, lock, vídeos vistos)
+- autenticação (`my-teams` + `channel-teams`): `vgc_auth_user:*`, `vgc_auth_session:*`, `vgc_auth_users`
+- `my-teams`: `vgc_my_teams:<usuario>:teams`, `vgc_my_teams:<usuario>:copies` (legado: `vgc_teams`, `vgc_copies`)
+- `channel-teams`: `vgc_channel:<usuario>:channels|teams|favorites|meta|seen_videos|sync_lock` (legado: `vgc_new_*`)
 - `top-teams`: `vgc-top-teams:v1:*` (payload e lock)
 
-As variáveis gerenciadas `KV_*` nunca ficam visíveis para o código dos apps: o banner lê o alias e apaga todos os `KV_*` antes do handler rodar. Para isolamento físico total, crie os bancos dedicados e informe as variáveis prefixadas — elas substituem o fallback sem mudar código.
+O ideal para isolar fisicamente é ter bancos dedicados: no mínimo **um banco para `my-teams` + `channel-teams`** (eles precisam compartilhar as contas para SSO e para o cron do `channel-teams`; os dados continuam separados por namespace) e, se quiser, outro para `top-teams`. Cadastre URL/token em `MY_TEAMS_UPSTASH_REDIS_REST_*`, `CHANNEL_TEAMS_UPSTASH_REDIS_REST_*` e `TOP_TEAMS_UPSTASH_REDIS_REST_*` — essas variáveis têm prioridade sobre o fallback `KV_*`. Se um banco dedicado for criado pela integração com prefixo, o Hub aceita `MY_TEAMS_KV_REST_API_*`, `CHANNEL_TEAMS_KV_REST_API_*` ou `TOP_TEAMS_KV_REST_API_*` como alias.
 
-Os dados nunca se misturam: cada função só enxerga a URL/token do próprio app. Em `top-teams`, `TOP_TEAMS_SEED_SECRET` protege `POST /api/top-teams/seed` (header `x-seed-secret`); sem ele a rota fica desativada (`503`).
+As variáveis gerenciadas `KV_*` nunca ficam visíveis para o código dos apps: o banner lê o alias e apaga todos os `KV_*` antes do handler rodar. Os dados nunca se misturam por conta: cada função só enxerga a URL/token do próprio app e cada leitura/escrita usa a chave do usuário autenticado. Em `top-teams`, `TOP_TEAMS_SEED_SECRET` protege `POST /api/top-teams/seed` (header `x-seed-secret`); sem ele a rota fica desativada (`503`).
 
 ### Auto-atualização quando um repositório original muda
 
@@ -119,9 +130,9 @@ Pré-requisitos: conta gratuita na Vercel (plano **Hobby** é suficiente), repos
 5. Crie um **Deploy Hook** em Project Settings → Git → Deploy Hooks (branch `main`). Copie a URL.
 6. No GitHub do Hub: variable `HUB_URL` e secret `DEPLOY_HOOK_URL` (veja acima). Rode `poll-deploy.yml` manualmente (`workflow_dispatch`) para testar; se nada mudou, ele não aciona deploy.
 7. Valide em produção:
-   - `/` mostra a landing com os três cards;
-   - `/my-teams/`, `/channel-teams/`, `/top-teams/` abrem cada app e navegam sem erro de asset/API;
-   - `/hub-manifest.json` lista os três sites com commit publicado;
+   - `/` mostra a landing compacta com os três cards;
+   - `/my-teams/` e `/channel-teams/` mostram a tela de login; crie a conta `mauricegss` (dona dos dados legados) e confirme que os 7 times atuais e os dados do `channel-teams` aparecem após o login;
+   - `/top-teams/` continua abrindo sem login e `/hub-manifest.json` lista os três sites com commit publicado;
    - `GET /api/top-teams/health` responde `upstashConfigured: true`; `GET /api/top-teams/events` carrega o seed;
    - o cron do `channel-teams` (`0 6 * * *`) e do `top-teams` (`30 6 * * *`) aparece em Project → Settings → Cron Jobs.
 
@@ -166,6 +177,8 @@ O Hub **preserva o código e o comportamento original** (rotas, APIs, `GET/POST 
 
 ### Outros pontos
 
+- **Login/contas (limitações)**: não há e-mail, verificação de conta nem recuperação de senha — se esquecer a senha, só é possível redefinir removendo/reescrevendo a chave `vgc_auth_user:<usuario>` no Upstash. Não há rate limit próprio contra força bruta (a Vercel/Upstash podem limitar por conta); use senhas fortes e únicas. A conta `mauricegss` herda os dados legados na primeira leitura; crie-a com senha forte antes de divulgar o endereço. A sessão dura 30 dias e é revogada no logout. O `top-teams` não tem login por design.
+- **Banco compartilhado**: no Upstash Free, `my-teams` e `channel-teams` precisam compartilhar o mesmo banco para SSO e para o cron do `channel-teams` enxergar as contas; se um dia forem separados, replique as contas ou aponte os dois para o mesmo banco. Os limites do Upstash Free (comandos/mês e armazenamento) valem para o conjunto.
 - **Auto-deploy**: depende do GitHub Actions agendado (pode atrasar) e do Deploy Hook. O poll lê `/hub-manifest.json` publicado; se o Hub estiver fora do ar ou o manifesto não existir, o script falha com erro claro no log do workflow. O Vercel Deploy Hook é um segredo; não o exponha no frontend.
 - **Isolamento de ambiente**: é feito pelo prefixo + banner de build. Se alguém cadastrar um nome canônico sem prefixo no projeto, ele não será usado pelas funções (o banner apaga), mas para evitar confusão siga a tabela; nunca coloque segredos em variáveis `VITE_*` (elas vão para o bundle do navegador).
 - **Ambiente compartilhado entre funções**: o banner roda antes dos imports de cada função e remove variáveis de outros apps; os testes de integração verificam que cada API só acessa o banco do próprio app e que segredos antigos não vazam.

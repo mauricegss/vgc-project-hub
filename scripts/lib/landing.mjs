@@ -22,43 +22,36 @@ const ICON_SVG = {
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7l9-5Zm0 2.3L6.2 7.5 12 10.7l5.8-3.2L12 4.3ZM5 9.1v6.7l6 3.3v-6.7L5 9.1Zm14 0-6 3.3v6.7l6-3.3V9.1Z" fill="currentColor"/></svg>',
 };
 
-const POKEBALL_SVG =
-  '<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="29" fill="currentColor" opacity=".14"/><path d="M3 32h58" stroke="currentColor" stroke-width="4"/><circle cx="32" cy="32" r="18" fill="var(--bg, #0b1020)" stroke="currentColor" stroke-width="4"/><circle cx="32" cy="32" r="8" fill="currentColor"/></svg>';
-
 function renderCard(site, index) {
   const accent = escapeHtml(site.accent);
   const title = escapeHtml(site.title);
   const tagline = escapeHtml(site.tagline);
   const description = escapeHtml(site.description);
-  const tags = (site.tags ?? []).map((tag) => `<li>${escapeHtml(tag)}</li>`).join('');
   const icon = ICON_SVG[site.icon] ?? ICON_SVG.spark;
 
   if (site.status === 'soon') {
     return `
-      <article class="card card--soon" style="--accent: ${accent}; --i: ${index}" aria-label="${title} (em breve)">
-        <div class="card__top">
-          <span class="card__icon">${icon}</span>
-          <span class="badge badge--soon">Em breve</span>
-        </div>
-        <h2 class="card__title">${title}</h2>
-        <p class="card__tagline">${tagline || 'Novidade a caminho'}</p>
-        <p class="card__desc">${description}</p>
-        <span class="card__cta card__cta--disabled">Em breve</span>
-      </article>`;
+        <article class="card card--soon" style="--accent: ${accent}; --i: ${index}" aria-label="${title} (em breve)">
+          <span class="card__icon" aria-hidden="true">${icon}</span>
+          <div class="card__body">
+            <h2 class="card__title">${title}</h2>
+            <p class="card__tagline">${tagline || 'Novidade a caminho'}</p>
+            <p class="card__desc">${description}</p>
+          </div>
+          <span class="card__badge">Em breve</span>
+        </article>`;
   }
 
   return `
-      <a class="card" href="/${escapeHtml(site.slug)}/" style="--accent: ${accent}; --i: ${index}" aria-label="Abrir ${title}">
-        <div class="card__top">
-          <span class="card__icon">${icon}</span>
-          <span class="badge">Disponível</span>
-        </div>
-        <h2 class="card__title">${title}</h2>
-        <p class="card__tagline">${tagline}</p>
-        <p class="card__desc">${description}</p>
-        <ul class="card__tags" aria-label="Tecnologias">${tags}</ul>
-        <span class="card__cta">Abrir ferramenta <span class="arrow" aria-hidden="true">→</span></span>
-      </a>`;
+        <a class="card" href="/${escapeHtml(site.slug)}/" style="--accent: ${accent}; --i: ${index}" aria-label="Abrir ${title}">
+          <span class="card__icon" aria-hidden="true">${icon}</span>
+          <div class="card__body">
+            <h2 class="card__title">${title}</h2>
+            <p class="card__tagline">${tagline}</p>
+            <p class="card__desc">${description}</p>
+          </div>
+          <span class="card__arrow" aria-hidden="true">→</span>
+        </a>`;
 }
 
 function fillTemplate(template, values) {
@@ -156,7 +149,6 @@ export async function generateHubStatic({
     YEAR: String(year),
     VERSION: escapeHtml(hub.version),
     SITE_COUNT: `${liveCount} ${siteWord}`,
-    POKEBALL: POKEBALL_SVG,
   });
   await writeText(path.join(staticDir, 'index.html'), indexHtml);
 
@@ -165,7 +157,6 @@ export async function generateHubStatic({
     HUB_NAME: escapeHtml(hub.name),
     YEAR: String(year),
     VERSION: escapeHtml(hub.version),
-    POKEBALL: POKEBALL_SVG,
   });
   await writeText(path.join(staticDir, '404.html'), notFoundHtml);
 

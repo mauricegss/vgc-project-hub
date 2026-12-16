@@ -18,7 +18,7 @@ export async function runCli(argv = process.argv.slice(2)) {
     port,
     log: (message) => console.log(message),
   });
-  console.log(`VGC Hub (preview local): ${emulator.url}`);
+  console.log(`VGC Project Hub (preview local): ${emulator.url}`);
   console.log('Pressione Ctrl+C para encerrar.');
   const shutdown = async () => {
     await emulator.close();

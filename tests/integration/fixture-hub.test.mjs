@@ -35,7 +35,7 @@ before(async () => {
   const configPath = path.join(workDir, 'hub.config.mjs');
   const config = {
     hub: {
-      name: 'VGC Hub',
+      name: 'VGC Project Hub',
       tagline: 'Central de ferramentas VGC',
       description: 'Fixture de integração do Hub.',
       version: '1.0.0',

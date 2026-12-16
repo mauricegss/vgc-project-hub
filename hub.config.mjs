@@ -1,5 +1,5 @@
 /**
- * VGC Hub — registro de sites.
+ * VGC Project Hub — registro de sites.
  *
  * Este é o ÚNICO lugar que precisa ser editado para adicionar um novo site.
  * Cada site continua sendo um repositório independente: o Hub só o busca no
@@ -39,7 +39,7 @@
  */
 export default {
   hub: {
-    name: 'VGC Hub',
+    name: 'VGC Project Hub',
     tagline: 'Central de ferramentas competitivas de Pokémon VGC',
     description:
       'Monte seus times, acompanhe os criadores que você segue e estude o Top 8 dos maiores torneios — tudo em um só lugar, com cada ferramenta mantendo sua própria independência.',

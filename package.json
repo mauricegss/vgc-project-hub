@@ -2,7 +2,7 @@
   "name": "vgc-project-hub",
   "version": "1.0.0",
   "private": true,
-  "description": "VGC Hub — central de integração e deploy que hospeda aplicações Vite independentes em um único projeto Vercel.",
+  "description": "VGC Project Hub — central de integração e deploy que hospeda aplicações Vite independentes em um único projeto Vercel.",
   "type": "module",
   "engines": {
     "node": ">=22.12.0"

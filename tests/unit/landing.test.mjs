@@ -10,7 +10,7 @@ import { ROOT, makeTempDir, cleanupTempDir } from '../helpers/fixtures.mjs';
 function demoRegistry() {
   return normalizeRegistry({
     hub: {
-      name: 'VGC Hub',
+      name: 'VGC Project Hub',
       tagline: 'Central de ferramentas',
       description: 'Descrição do Hub com <tags> & aspas.',
       version: '1.2.3',
@@ -73,7 +73,7 @@ test('buildManifest reflete sites live e soon com commits, endpoints e crons', (
   });
 
   assert.equal(manifest.manifestVersion, 1);
-  assert.equal(manifest.hub.name, 'VGC Hub');
+  assert.equal(manifest.hub.name, 'VGC Project Hub');
   assert.equal(manifest.sites.length, 2);
 
   const alphaEntry = manifest.sites.find((site) => site.slug === 'alpha');
@@ -138,14 +138,17 @@ test('generateHubStatic gera landing, 404, manifesto e assets do Hub', async () 
     assert.ok(index.includes('1 ferramenta'));
     assert.ok(index.includes('© 2026'));
     assert.ok(index.includes('Em breve'));
+    assert.ok(index.includes('class="card" href="/alpha/"'));
+    assert.ok(index.includes('class="card card--soon"'));
     assert.ok(!index.includes('href="/beta/"'));
     assert.ok(!index.includes('href="/beta"'));
     assert.ok(!/\{\{[A-Z_]+\}\}/.test(index), 'não deve sobrar placeholder');
-    assert.ok(index.includes('<li>Vite</li>'));
+    assert.ok(!index.includes('card__tags'), 'cards de produto não listam stack');
 
     const notFound = await readFile(path.join(staticDir, '404.html'), 'utf8');
     assert.ok(notFound.includes('href="/"'));
-    assert.ok(notFound.includes('Voltar ao VGC Hub'));
+    assert.ok(notFound.includes('Erro 404'));
+    assert.ok(notFound.includes('Voltar ao VGC Project Hub'));
     assert.ok(!/\{\{[A-Z_]+\}\}/.test(notFound));
 
     const manifestOnDisk = JSON.parse(

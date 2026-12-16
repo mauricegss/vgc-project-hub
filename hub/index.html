@@ -16,42 +16,23 @@
   <body>
     <a class="skip-link" href="#ferramentas">Pular para as ferramentas</a>
 
-    <div class="backdrop" aria-hidden="true">
-      <div class="backdrop__orb backdrop__orb--one"></div>
-      <div class="backdrop__orb backdrop__orb--two"></div>
-      <div class="backdrop__grid"></div>
-    </div>
-
     <header class="site-header">
       <a class="brand" href="/" aria-label="{{HUB_NAME}} — início">
-        <span class="brand__mark">{{POKEBALL}}</span>
+        <span class="brand__mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="1.6" /><path d="M2.5 12h19" stroke="currentColor" stroke-width="1.6" /><circle cx="12" cy="12" r="4" fill="currentColor" /></svg>
+        </span>
         <span class="brand__name">{{HUB_NAME}}</span>
       </a>
-      <span class="site-header__meta">Pokémon VGC</span>
+      <span class="site-header__meta">{{SITE_COUNT}}</span>
     </header>
 
-    <main id="conteudo">
-      <section class="hero" aria-labelledby="hero-title">
-        <span class="hero__eyebrow">
-          <span class="hero__dot" aria-hidden="true"></span>
-          Central de ferramentas competitivas
-        </span>
-        <h1 id="hero-title" class="hero__title">{{HUB_NAME}}</h1>
-        <p class="hero__tagline">{{HUB_TAGLINE}}</p>
-        <p class="hero__description">{{HUB_DESCRIPTION}}</p>
-        <ul class="hero__stats" aria-label="Resumo">
-          <li><strong>{{SITE_COUNT}}</strong><span>disponíveis</span></li>
-          <li><strong>1 domínio</strong><span>mesmo endereço</span></li>
-          <li><strong>R$ 0</strong><span>plano gratuito</span></li>
-        </ul>
+    <main class="home">
+      <section class="intro" aria-labelledby="hero-title">
+        <h1 id="hero-title" class="intro__title">{{HUB_TAGLINE}}</h1>
+        <p class="intro__text">{{HUB_DESCRIPTION}}</p>
       </section>
 
-      <section id="ferramentas" class="tools" aria-labelledby="tools-title">
-        <div class="section-head">
-          <h2 id="tools-title">Escolha sua ferramenta</h2>
-          <p>Cada app mantém seu próprio visual, dados e rotina — abra e comece a usar.</p>
-        </div>
-
+      <section id="ferramentas" class="tools" aria-label="Ferramentas">
         <div class="cards">
           {{CARDS}}
         </div>
@@ -59,14 +40,7 @@
     </main>
 
     <footer class="site-footer">
-      <div class="site-footer__inner">
-        <p>
-          <strong>{{HUB_NAME}}</strong> v{{VERSION}} · © {{YEAR}}
-        </p>
-        <p class="site-footer__note">
-          Cada ferramenta continua em seu repositório próprio, publicada de forma independente.
-        </p>
-      </div>
+      <p><strong>{{HUB_NAME}}</strong> v{{VERSION}} · © {{YEAR}}</p>
     </footer>
   </body>
 </html>

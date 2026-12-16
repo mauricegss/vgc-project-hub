@@ -1,4 +1,4 @@
-# Adicionando um novo site ao VGC Hub
+# Adicionando um novo site ao VGC Project Hub
 
 O Hub foi projetado para receber um quarto app independente sem alterar os três atuais: basta registrá-lo em **`hub.config.mjs`**, cadastrar as variáveis prefixadas na Vercel e rodar build/testes. O app continua no repositório dele, com as próprias dependências, banco e visual.
 
@@ -70,7 +70,7 @@ Na Vercel, **todas** as variáveis do projeto chegam a **todas** as funções. P
 
 1. **Nunca** cadastre no projeto do Hub nomes canônicos como `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `KV_REST_API_URL`, `KV_REST_API_TOKEN`, `KV_*`, `REDIS_URL`, `DEBUG_FRAMES`, `SEED_SECRET` etc. O banner de ambiente apaga esses nomes antes do código do app rodar.
 2. Cadastre somente as variáveis com o prefixo do app:
-   - `NOVO_APP_UPSTASH_REDIS_REST_URL` e `NOVO_APP_UPSTASH_REDIS_REST_TOKEN` (banco Upstash **separado** dos outros apps);
+   - `NOVO_APP_UPSTASH_REDIS_REST_URL` e `NOVO_APP_UPSTASH_REDIS_REST_TOKEN` (banco Upstash **separado** dos outros apps; exceção: apps que usam o `api/_auth.ts` compartilhado de `my-teams`/`channel-teams` precisam ler o mesmo banco `vgc_auth_*` para SSO e contas);
    - qualquer outra variável que o app leia por nome canônico, listada em `env.provide`.
 3. O build gera, para **cada função** do site, um banner IIFE antes de qualquer import que:
    - captura `process.env.<PREFIXO>_<NOME>`;
@@ -174,7 +174,7 @@ Siga os padrões existentes:
 ## 10. O que o Hub **não** faz pelo novo app
 
 - Não altera o repositório original nem cria pipeline nele.
-- Não compartilha banco, segredo ou storage entre apps (cada um tem seu prefixo/banco).
+- Não compartilha banco, segredo ou storage entre apps (cada um tem seu prefixo/banco; no fallback `KV_*` o banco físico é comum, mas as chaves têm namespace por app). Se o novo app exigir login, implemente a autenticação no repositório original (como em `vgc-my-teams`/`vgc-channel-teams`) e crie os testes de acesso.
 - Não converte o app para outro framework, nem injeta funcionalidades: o comportamento é o do código original prefixado.
 - Não resolve limitações arquiteturais do app em ambiente serverless (ex.: gravar arquivos em `public/`, usar binário Windows como `yt-dlp.exe`, filesystem persistente). Essas limitações devem ser resolvidas no app original (ex.: storage externo); o Hub apenas preserva rotas/APIs e documenta o risco.
 - Não cria um novo projeto Vercel: todos os sites continuam sendo caminhos do mesmo projeto Hub.

@@ -12,7 +12,7 @@ import {
 import { ROOT } from '../helpers/fixtures.mjs';
 
 const minimalConfig = (sites, extra = {}) => ({
-  hub: { name: 'VGC Hub', tagline: 'Teste', version: '1.0.0' },
+  hub: { name: 'VGC Project Hub', tagline: 'Teste', version: '1.0.0' },
   sites,
   ...extra,
 });
@@ -27,7 +27,7 @@ const liveSite = (slug, extra = {}) => ({
 
 test('registro real do Hub: três sites live com identidades corretas', async () => {
   const registry = await loadRegistry(path.join(ROOT, 'hub.config.mjs'));
-  assert.equal(registry.hub.name, 'VGC Hub');
+  assert.equal(registry.hub.name, 'VGC Project Hub');
   assert.deepEqual(
     registry.sites.map((site) => site.slug),
     ['my-teams', 'channel-teams', 'top-teams'],

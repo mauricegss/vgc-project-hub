@@ -80,7 +80,7 @@ export function buildEnvBanner(siteEnv) {
   const remove = siteEnv.remove ?? [];
   const foreignPrefixes = siteEnv.foreignPrefixes ?? [];
   return [
-    '/* VGC Hub — isolamento de ambiente (gerado no build; não editar) */',
+    '/* VGC Project Hub — isolamento de ambiente (gerado no build; não editar) */',
     '(() => {',
     `  const prefix = ${JSON.stringify(prefix)};`,
     `  const foreignPrefixes = ${JSON.stringify(foreignPrefixes)};`,

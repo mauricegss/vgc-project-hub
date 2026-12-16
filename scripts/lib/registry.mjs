@@ -228,7 +228,7 @@ export function normalizeRegistry(config) {
     ...(config.defaults ?? {}),
   };
   const hub = {
-    name: 'VGC Hub',
+    name: 'VGC Project Hub',
     tagline: '',
     description: '',
     version: '1.0.0',
