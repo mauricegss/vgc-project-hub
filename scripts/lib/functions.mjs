@@ -1,13 +1,14 @@
 /**
  * Empacotamento das funções serverless (Build Output API):
- * cada endpoint original vira um `.func` com o handler preservado e um
- * banner que aplica o isolamento de ambiente daquele app.
+ * todos os endpoints de um app viram uma única função roteadora `.func`
+ * (limite Hobby de 12 funções por deployment), com os handlers preservados e
+ * um banner que aplica o isolamento de ambiente daquele app.
  */
 import { createRequire } from 'node:module';
 import { readFile, cp, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { build as esbuild } from 'esbuild';
-import { discoverEndpoints } from './endpoints.mjs';
+import { discoverEndpoints, ROUTER_QUERY_PARAM, routeTokenForEndpointKey } from './endpoints.mjs';
 import { computeSiteEnv, buildEnvBanner } from './env.mjs';
 import { ensureDir, pathExists, readJson, writeJson, escapeRegExp } from './fs.mjs';
 
@@ -58,6 +59,42 @@ function importsPackage(bundleText, pkg) {
   return re.test(bundleText);
 }
 
+/** Monta o entrypoint sintético do roteador de APIs de um app. */
+function buildRouterSource(endpoints, siteDir) {
+  const imports = [];
+  const routes = [];
+  endpoints.forEach((endpoint, index) => {
+    const rel = path.relative(siteDir, endpoint.absFile).split(path.sep).join('/');
+    const specifier = rel.startsWith('.') ? rel : `./${rel}`;
+    imports.push(`import h${index} from ${JSON.stringify(specifier)};`);
+    routes.push(`  ${JSON.stringify(routeTokenForEndpointKey(endpoint.key))}: h${index},`);
+  });
+  return `${imports.join('\n')}
+// Roteador gerado pelo Hub: dispatch interno por endpoint original do app.
+const ROUTES = {
+${routes.join('\n')}
+};
+const ROUTER_KEY = ${JSON.stringify(ROUTER_QUERY_PARAM)};
+export default async function handler(req, res) {
+  const raw = req?.query?.[ROUTER_KEY];
+  const token = Array.isArray(raw) ? raw[0] : raw;
+  const target =
+    typeof token === 'string' && Object.prototype.hasOwnProperty.call(ROUTES, token)
+      ? ROUTES[token]
+      : null;
+  if (typeof target !== 'function') {
+    return res.status(404).json({ error: 'Rota não encontrada.' });
+  }
+  if (req?.query && Object.prototype.hasOwnProperty.call(req.query, ROUTER_KEY)) {
+    const query = { ...req.query };
+    delete query[ROUTER_KEY];
+    req = { ...req, query };
+  }
+  return target(req, res);
+}
+`;
+}
+
 export async function buildEndpointFunctions({
   site,
   siteDir,
@@ -70,52 +107,58 @@ export async function buildEndpointFunctions({
 
   const siteEnv = computeSiteEnv(site, registry);
   const banner = buildEnvBanner(siteEnv);
-  const built = [];
+  const routerRel = endpoints[0].functionRelDir;
+  const funcDir = path.join(outputDir, ...routerRel.split('/'));
+  await ensureDir(funcDir);
+  const outfile = path.join(funcDir, 'index.mjs');
 
-  for (const endpoint of endpoints) {
-    const funcDir = path.join(outputDir, ...endpoint.functionRelDir.split('/'));
-    await ensureDir(funcDir);
-    const outfile = path.join(funcDir, 'index.mjs');
+  await esbuild({
+    absWorkingDir: siteDir,
+    stdin: {
+      contents: buildRouterSource(endpoints, siteDir),
+      resolveDir: siteDir,
+      sourcefile: 'vgc-api-router.ts',
+      loader: 'ts',
+    },
+    outfile,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node22',
+    packages: 'bundle',
+    external: site.external ?? [],
+    banner: { js: banner },
+    logLevel: 'silent',
+    sourcemap: false,
+    legalComments: 'none',
+  });
 
-    await esbuild({
-      absWorkingDir: siteDir,
-      entryPoints: [endpoint.absFile],
-      outfile,
-      bundle: true,
-      platform: 'node',
-      format: 'esm',
-      target: 'node22',
-      packages: 'bundle',
-      external: site.external ?? [],
-      banner: { js: banner },
-      logLevel: 'silent',
-      sourcemap: false,
-      legalComments: 'none',
-    });
-
-    const bundleText = await readFile(outfile, 'utf8');
-    const copied = new Set();
-    for (const pkg of site.external ?? []) {
-      if (importsPackage(bundleText, pkg)) {
-        await copyExternalPackage(pkg, siteDir, funcDir, copied, true);
-      }
+  const bundleText = await readFile(outfile, 'utf8');
+  const copied = new Set();
+  for (const pkg of site.external ?? []) {
+    if (importsPackage(bundleText, pkg)) {
+      await copyExternalPackage(pkg, siteDir, funcDir, copied, true);
     }
-
-    const vcConfig = {
-      runtime: site.node,
-      handler: 'index.mjs',
-      launcherType: 'Nodejs',
-      shouldAddHelpers: true,
-      maxDuration: endpoint.maxDuration,
-    };
-    await writeJson(path.join(funcDir, '.vc-config.json'), vcConfig);
-
-    log(
-      `[api] ${site.slug}: ${endpoint.key} -> ${endpoint.publicPath} ` +
-        `(${endpoint.maxDuration}s${copied.size > 0 ? `, externos: ${[...copied].length}` : ''})`,
-    );
-    built.push({ ...endpoint, siteSlug: site.slug, funcDirRel: endpoint.functionRelDir });
   }
 
-  return built;
+  // A função roteadora atende todos os endpoints do app: usa o maior prazo.
+  const maxDuration = Math.max(...endpoints.map((endpoint) => endpoint.maxDuration));
+  const vcConfig = {
+    runtime: site.node,
+    handler: 'index.mjs',
+    launcherType: 'Nodejs',
+    shouldAddHelpers: true,
+    maxDuration,
+  };
+  await writeJson(path.join(funcDir, '.vc-config.json'), vcConfig);
+
+  log(
+    `[api] ${site.slug}: ${endpoints.length} endpoint(s) em ${routerRel} ` +
+      `(${maxDuration}s${copied.size > 0 ? `, externos: ${[...copied].length}` : ''})`,
+  );
+  return endpoints.map((endpoint) => ({
+    ...endpoint,
+    siteSlug: site.slug,
+    funcDirRel: routerRel,
+  }));
 }

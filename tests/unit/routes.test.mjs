@@ -10,17 +10,17 @@ test('buildRoutes dos sites reais: ordem das fases, APIs, SPA e 404', async () =
   const registry = await loadRegistry(path.join(ROOT, 'hub.config.mjs'));
   const endpointsBySlug = {
     'my-teams': [
-      { routeSrc: '^/api/my-teams/teams/?$', routeDest: '/api/my-teams/teams' },
-      { routeSrc: '^/api/my-teams/copies/?$', routeDest: '/api/my-teams/copies' },
+      { routeSrc: '^/api/my-teams/teams/?$', routeDest: '/api/my-teams/__router?__vgc_route=dGVhbXM' },
+      { routeSrc: '^/api/my-teams/copies/?$', routeDest: '/api/my-teams/__router?__vgc_route=Y29waWVz' },
     ],
     'channel-teams': [
-      { routeSrc: '^/api/channel-teams/channels/?$', routeDest: '/api/channel-teams/channels' },
-      { routeSrc: '^/api/channel-teams/sync/?$', routeDest: '/api/channel-teams/sync' },
+      { routeSrc: '^/api/channel-teams/channels/?$', routeDest: '/api/channel-teams/__router?__vgc_route=Y2hhbm5lbHM' },
+      { routeSrc: '^/api/channel-teams/sync/?$', routeDest: '/api/channel-teams/__router?__vgc_route=c3luYw' },
     ],
     'top-teams': [
       {
         routeSrc: '^/api/top-teams/events/(?<slug>[^/]+)$',
-        routeDest: '/api/top-teams/events/[slug]?slug=$slug',
+        routeDest: '/api/top-teams/__router?__vgc_route=ZXZlbnRzL1tzbHVnXQ&slug=$slug',
       },
     ],
   };
@@ -101,18 +101,18 @@ test('rotas de API dinâmicas capturam o parâmetro e preservam queries extras',
     'top-teams': [
       {
         routeSrc: '^/api/top-teams/events/(?<slug>[^/]+)$',
-        routeDest: '/api/top-teams/events/[slug]?slug=$slug',
+        routeDest: '/api/top-teams/__router?__vgc_route=ZXZlbnRzL1tzbHVnXQ&slug=$slug',
       },
     ],
   });
-  const dynamic = routes.find((route) => route.dest?.includes('?slug=$slug'));
+  const dynamic = routes.find((route) => route.dest?.includes('slug=$slug'));
   assert.ok(dynamic);
   const match = new RegExp(dynamic.src).exec('/api/top-teams/events/2027-stuttgart');
   assert.ok(match);
   assert.equal(match.groups.slug, '2027-stuttgart');
   assert.equal(
     dynamic.dest.replace(/\$slug/g, match.groups.slug),
-    '/api/top-teams/events/[slug]?slug=2027-stuttgart',
+    '/api/top-teams/__router?__vgc_route=ZXZlbnRzL1tzbHVnXQ&slug=2027-stuttgart',
   );
 });
 

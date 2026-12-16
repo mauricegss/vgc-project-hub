@@ -25,7 +25,11 @@ test('routeForEndpoint: estático sem query, dinâmico com grupo nomeado', () =>
     routeForEndpoint('my-teams', [
       { type: 'static', raw: 'teams' },
     ]),
-    { src: '^/api/my-teams/teams/?$', dest: '/api/my-teams/teams', dynamic: false },
+    {
+      src: '^/api/my-teams/teams/?$',
+      dest: '/api/my-teams/__router?__vgc_route=dGVhbXM',
+      dynamic: false,
+    },
   );
   assert.deepEqual(
     routeForEndpoint('top-teams', [
@@ -34,7 +38,7 @@ test('routeForEndpoint: estático sem query, dinâmico com grupo nomeado', () =>
     ]),
     {
       src: '^/api/top-teams/events/(?<slug>[^/]+)/?$',
-      dest: '/api/top-teams/events/[slug]?slug=$slug',
+      dest: '/api/top-teams/__router?__vgc_route=ZXZlbnRzL1tzbHVnXQ&slug=$slug',
       dynamic: true,
     },
   );
@@ -77,11 +81,11 @@ test('discoverEndpoints encontra index, estáticos, aninhados e dinâmicos; igno
       '/api/demo/events/:slug',
     ]);
     assert.deepEqual(endpoints.map((endpoint) => endpoint.functionRelDir), [
-      'functions/api/demo/events.func',
-      'functions/api/demo/hello.func',
-      'functions/api/demo/sync.func',
-      'functions/api/demo/teams/roster.func',
-      'functions/api/demo/events/[slug].func',
+      'functions/api/demo/__router.func',
+      'functions/api/demo/__router.func',
+      'functions/api/demo/__router.func',
+      'functions/api/demo/__router.func',
+      'functions/api/demo/__router.func',
     ]);
 
     const byKey = Object.fromEntries(endpoints.map((endpoint) => [endpoint.key, endpoint]));
@@ -90,7 +94,7 @@ test('discoverEndpoints encontra index, estáticos, aninhados e dinâmicos; igno
     assert.equal(byKey.events.maxDuration, 60);
     assert.equal(byKey['events/[slug]'].maxDuration, 60);
     assert.equal(byKey['events/[slug]'].isDynamic, true);
-    assert.equal(byKey['events/[slug]'].routeDest, '/api/demo/events/[slug]?slug=$slug');
+    assert.equal(byKey['events/[slug]'].routeDest, '/api/demo/__router?__vgc_route=ZXZlbnRzL1tzbHVnXQ&slug=$slug');
     assert.equal(byKey.events.isDynamic, false);
     assert.equal(byKey['teams/roster'].publicPath, '/api/demo/teams/roster');
   } finally {

@@ -32,7 +32,7 @@ Build do Hub (Vercel ou local):
   → codemod no frontend (prefixo /api/<slug>/ + namespace de storage)
   → npm ci/install + build do app com --base=/<slug>/
   → copia dist para static/<slug>/ e ajusta assets de public/
-  → empacota cada handler de api/ (inclusive api/auth/*) como função Vercel + banner de ambiente
+  → empacota todos os handlers de api/ (inclusive api/auth/*) de cada app em uma única função roteadora Vercel + banner de ambiente
   → gera landing, 404, /hub-manifest.json e config.json (rotas + crons)
 ```
 
@@ -61,7 +61,7 @@ O `my-teams` e o `channel-teams` exigem login para acessar os dados; o `top-team
 
 ### APIs e isolamento de ambiente
 
-Cada app continua chamando `/api/...` no código original; no build o frontend é reescrito para `/api/<slug>/...` (sem tocar nos repositórios originais). Os handlers em `api/` viram funções Vercel individuais:
+Cada app continua chamando `/api/...` no código original; no build o frontend é reescrito para `/api/<slug>/...` (sem tocar nos repositórios originais). Os endpoints públicos continuam `/api/<slug>/...`, mas todos os handlers de `api/` de um app são atendidos por **uma única função roteadora** em `functions/api/<slug>/__router.func` (3 funções no total, dentro do limite de 12 do Hobby; a rota reescreve para `?__vgc_route=<token>` e o roteador escolhe o handler original):
 
 | App | Prefixo das APIs | Prefixo das variáveis de ambiente |
 | --- | --- | --- |
@@ -106,7 +106,7 @@ Configuração no GitHub (Settings → Secrets and variables → Actions):
 
 ## Deploy na Vercel (passo a passo)
 
-Pré-requisitos: conta gratuita na Vercel (plano **Hobby** é suficiente), repositório do Hub no GitHub, três repositórios originais públicos e três bancos Upstash independentes.
+Pré-requisitos: conta gratuita na Vercel (plano **Hobby** é suficiente), repositório do Hub no GitHub e três repositórios originais públicos; Upstash Free (um banco compartilhado via fallback `KV_*` ou bancos dedicados prefixados).
 
 1. Crie um repositório no GitHub com este Hub (por exemplo `vgc-project-hub`) e envie o código.
 2. Na Vercel, importe **somente o repositório do Hub**. O `vercel.json` já define:
@@ -162,6 +162,7 @@ Dicas:
 ### Plano Vercel Hobby (R$ 0)
 
 - **Crons**: no Hobby cada projeto pode ter no máximo **2 crons**, cada um rodando no máximo **1 vez por dia** (o horário pode atrasar até ~59 min). O Hub usa exatamente 2: `channel-teams` às `0 6 * * *` e `top-teams` às `30 6 * * *`. Não é possível rodar de hora em hora no Hobby; para atualizações mais frequentes use o botão de sync manual de cada app (que continua funcionando) ou faça upgrade.
+- **Funções serverless**: o Hobby aceita no máximo **12 funções** por deployment. Para caber com folga, o Hub gera **uma função roteadora por app** (3 no total), que despacha para os handlers originais; o `verify` falha se o total passar de 12. O `maxDuration` da função roteadora é o maior entre os endpoints daquele app (o `channel-teams` usa 300s por causa do sync; os outros, 60s).
 - **Build**: limite de 45 min por build e 100 deploys/dia no Hobby. O build instala dependências e compila os 3 apps; os três repositórios precisam ser públicos (o clone não usa credenciais).
 - **Funções**: até 300 s de duração máxima, 2 GB de memória e 250 MB não comprimidos por função. O Hub já respeita o teto de `maxDuration` (300 s no `sync` do `channel-teams`, 60 s nos demais) e o `verify` valida esses limites e o tamanho do bundle.
 

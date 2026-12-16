@@ -7,10 +7,12 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathExists, listFilesRecursive, readJson, escapeRegExp, dirSize, isTextFile } from './fs.mjs';
+import { routeForEndpoint } from './endpoints.mjs';
 import { assertHobbyCron, HOBBY_CRON_LIMITS } from './registry.mjs';
 import { findUnprefixedPublicRefs } from './assets.mjs';
 
 const MAX_FUNCTION_BYTES = 250 * 1024 * 1024; // limite Vercel Hobby (descompactado)
+const HOBBY_MAX_FUNCTIONS = 12; // limite Vercel Hobby (funções serverless por deployment)
 const TEXT_SCAN_EXTENSIONS = new Set(['.html', '.htm', '.js', '.mjs', '.css']);
 
 function posixJoin(...parts) {
@@ -32,28 +34,13 @@ function expectedRouteForEndpoint(endpoint) {
   const segments = publicPath.split('/').filter(Boolean);
   if (segments.length < 2 || segments[0] !== 'api') return null;
   const slug = segments[1];
-  const rest = segments.slice(2);
-  const srcParts = [];
-  const destParts = [];
-  const paramNames = [];
-  for (const segment of rest) {
-    if (segment.startsWith(':')) {
-      const name = segment.slice(1);
-      srcParts.push(`/(?<${name}>[^/]+)`);
-      destParts.push(`/[${name}]`);
-      paramNames.push(name);
-    } else {
-      srcParts.push(`/${escapeRegExp(segment)}`);
-      destParts.push(`/${segment}`);
-    }
-  }
-  const src = `^/api/${escapeRegExp(slug)}${srcParts.join('')}/?$`;
-  const destPath = `/api/${slug}${destParts.join('')}`;
-  const dest =
-    paramNames.length > 0
-      ? `${destPath}?${paramNames.map((name) => `${name}=$${name}`).join('&')}`
-      : destPath;
-  return { src, dest };
+  const rest = segments.slice(2).map((segment) =>
+    segment.startsWith(':')
+      ? { type: 'param', raw: `[${segment.slice(1)}]`, name: segment.slice(1) }
+      : { type: 'static', raw: segment },
+  );
+  const route = routeForEndpoint(slug, rest);
+  return { src: route.src, dest: route.dest };
 }
 
 async function readIfExists(file) {
@@ -252,6 +239,10 @@ export async function verifyOutput({ outputDir, registry, report, log = () => {}
     ok(referencedFuncDirs.has(dir), `função sem rota em config.json: ${path.relative(output, dir)}`);
   }
   ok(referencedFuncDirs.size === funcDirsOnDisk.size, `quantidade de funções referenciadas (${referencedFuncDirs.size}) difere das geradas (${funcDirsOnDisk.size})`);
+  ok(
+    funcDirsOnDisk.size <= HOBBY_MAX_FUNCTIONS,
+    `functions/: ${funcDirsOnDisk.size} funções excedem o limite Hobby (${HOBBY_MAX_FUNCTIONS} por deployment)`,
+  );
 
   // ------------------------------------------------------- endpoints/rotas
   const endpointPathsBySlug = new Map();

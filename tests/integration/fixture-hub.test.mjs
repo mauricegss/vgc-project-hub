@@ -1,7 +1,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { cp, readFile, rm } from 'node:fs/promises';
+import { cp, readdir, readFile, rm } from 'node:fs/promises';
 import { buildHub } from '../../scripts/build.mjs';
 import { startEmulator } from '../../scripts/lib/emulator.mjs';
 import { verifyOutput } from '../../scripts/lib/verify.mjs';
@@ -146,12 +146,12 @@ test('build gera config.json v3 com rotas de API, redirects, SPA, 404 e crons', 
   assert.deepEqual(
     apiRoutes.map((route) => [route.src, route.dest]).sort(),
     [
-      ['^/api/alpha/events/(?<slug>[^/]+)/?$', '/api/alpha/events/[slug]?slug=$slug'],
-      ['^/api/alpha/hello/?$', '/api/alpha/hello'],
-      ['^/api/alpha/items/?$', '/api/alpha/items'],
-      ['^/api/beta/events/(?<slug>[^/]+)/?$', '/api/beta/events/[slug]?slug=$slug'],
-      ['^/api/beta/hello/?$', '/api/beta/hello'],
-      ['^/api/beta/items/?$', '/api/beta/items'],
+      ['^/api/alpha/events/(?<slug>[^/]+)/?$', '/api/alpha/__router?__vgc_route=ZXZlbnRzL1tzbHVnXQ&slug=$slug'],
+      ['^/api/alpha/hello/?$', '/api/alpha/__router?__vgc_route=aGVsbG8'],
+      ['^/api/alpha/items/?$', '/api/alpha/__router?__vgc_route=aXRlbXM'],
+      ['^/api/beta/events/(?<slug>[^/]+)/?$', '/api/beta/__router?__vgc_route=ZXZlbnRzL1tzbHVnXQ&slug=$slug'],
+      ['^/api/beta/hello/?$', '/api/beta/__router?__vgc_route=aGVsbG8'],
+      ['^/api/beta/items/?$', '/api/beta/__router?__vgc_route=aXRlbXM'],
     ].sort(),
   );
 
@@ -164,31 +164,34 @@ test('build gera config.json v3 com rotas de API, redirects, SPA, 404 e crons', 
   assert.equal(notFound.dest, '/404.html');
   assert.equal(notFound.status, 404);
 
-  // Funções e .vc-config.json com maxDuration propagado
+  // Funções: uma por app (roteador único), com maxDuration = maior dos endpoints.
   const alphaVc = JSON.parse(
     await readFile(
-      path.join(outputDir, 'functions', 'api', 'alpha', 'hello.func', '.vc-config.json'),
+      path.join(outputDir, 'functions', 'api', 'alpha', '__router.func', '.vc-config.json'),
       'utf8',
     ),
   );
   assert.equal(alphaVc.runtime, 'nodejs22.x');
   assert.equal(alphaVc.handler, 'index.mjs');
   assert.equal(alphaVc.shouldAddHelpers, true);
-  assert.equal(alphaVc.maxDuration, 45);
+  assert.equal(alphaVc.maxDuration, 60); // hello=45, demais=60
   const betaVc = JSON.parse(
     await readFile(
-      path.join(outputDir, 'functions', 'api', 'beta', 'hello.func', '.vc-config.json'),
+      path.join(outputDir, 'functions', 'api', 'beta', '__router.func', '.vc-config.json'),
       'utf8',
     ),
   );
   assert.equal(betaVc.maxDuration, 60);
-  const dynVc = JSON.parse(
-    await readFile(
-      path.join(outputDir, 'functions', 'api', 'alpha', 'events', '[slug].func', '.vc-config.json'),
-      'utf8',
-    ),
+  // Manifest preserva o maxDuration declarado de cada endpoint.
+  const alphaManifest = buildResult.manifest.sites.find((site) => site.slug === 'alpha');
+  assert.equal(
+    alphaManifest.endpoints.find((endpoint) => endpoint.key === 'hello')?.maxDuration,
+    45,
   );
-  assert.equal(dynVc.maxDuration, 60);
+  // Somente os 2 roteadores (um por app live) foram gerados — bem abaixo do limite Hobby.
+  const funcDirs = await readdir(path.join(outputDir, 'functions', 'api'));
+  assert.deepEqual(funcDirs.sort(), ['alpha', 'beta']);
+  assert.ok(funcDirs.length <= 12);
 });
 
 test('output estático: codemod, assets de public/, landing, 404 e manifesto', async () => {
@@ -363,7 +366,7 @@ test('API dinâmica recebe o parâmetro do path como query e preserva headers', 
 test('verifyOutput detecta output adulterado', async () => {
   const copyDir = path.join(workDir, 'output-copy');
   await cp(outputDir, copyDir, { recursive: true });
-  await rm(path.join(copyDir, 'functions', 'api', 'alpha', 'hello.func', 'index.mjs'));
+  await rm(path.join(copyDir, 'functions', 'api', 'alpha', '__router.func', 'index.mjs'));
   await assert.rejects(
     () =>
       verifyOutput({

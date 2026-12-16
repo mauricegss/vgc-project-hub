@@ -83,12 +83,12 @@ Exemplo real: `top-teams` referencia `/og-image.png` em `og:image`/`twitter:imag
 ### 2.6 Endpoints → funções Vercel (`scripts/lib/endpoints.mjs`, `scripts/lib/functions.mjs`)
 
 - `discoverEndpoints` percorre `<siteDir>/api` recursivamente e aceita `.ts`, `.tsx`, `.js`, `.mjs`, `.cjs`; ignora arquivos que começam com `_` e não são handlers (ex.: `types.d.ts`, `.json`, `.md`). `index` vira o endpoint da pasta (`events/index.ts` → `events`). Parâmetros dinâmicos `[slug]` viram `:slug` e não podem ser catch-all (`[...x]`) nem repetidos.
-- Cada endpoint vira uma função isolada em `.vercel/output/functions/api/<slug>/<rota>.func/`:
-  - `index.mjs`: bundle ESM gerado com **esbuild** (`platform: node`, `format: esm`, `target: node22`, `bundle: true`), com os handlers e dependências do app embutidos;
-  - `.vc-config.json`: `runtime: "nodejs22.x"`, `handler: "index.mjs"`, `launcherType: "Nodejs"`, `shouldAddHelpers: true`, `maxDuration` (do endpoint ou padrão do site);
-  - `node_modules/`: dependências marcadas em `external` (ex.: `ffmpeg-static` no `sync` do channel-teams) são copiadas para dentro da função que as importa, com suas dependências transitivas; o resto é empacotado.
+- Cada app tem **uma única função roteadora** em `.vercel/output/functions/api/<slug>/__router.func/` (o plano Hobby limita a 12 funções serverless por deployment; um `.func` por endpoint estouraria o limite ao adicionar auth):
+  - `index.mjs`: bundle ESM gerado com **esbuild** (`platform: node`, `format: esm`, `target: node22`, `bundle: true`) com um entrypoint sintético que importa todos os handlers de `api/` do app e despacha pelo token em `req.query.__vgc_route` (removendo essa query interna antes de chamar o handler original);
+  - `.vc-config.json`: `runtime: "nodejs22.x"`, `handler: "index.mjs"`, `launcherType: "Nodejs"`, `shouldAddHelpers: true`, `maxDuration` = maior `maxDuration` entre os endpoints do app (ex.: 300s no channel-teams por causa do sync; 60s nos demais);
+  - `node_modules/`: dependências marcadas em `external` (ex.: `ffmpeg-static` no channel-teams) são copiadas para dentro da função do app que as importa, com suas dependências transitivas; o resto é empacotado.
 - O primeiro trecho do bundle é o **banner de isolamento de ambiente** (ver 2.7), que executa antes de qualquer import/código do app.
-- Nomes de função não colidem entre apps porque o caminho inclui o slug e todos os endpoints ficam sob `functions/api/<slug>/`.
+- Nomes de função não colidem entre apps porque o caminho inclui o slug (`functions/api/<slug>/__router.func`); o `verify` conta as funções geradas e falha acima de 12.
 - Rotas no `config.json`: ver seção 3.
 
 ### 2.7 Isolamento de ambiente (`scripts/lib/env.mjs`)
@@ -133,7 +133,7 @@ Os testes unitários (`tests/unit/env.test.mjs`), de fixture (`fixture-hub.test.
 
 - `config.json` versão 3, ordem das rotas (redirects, APIs e legados antes de `filesystem`; fallbacks SPA e 404 depois), regex de API válidas e dentro de `/api/<slug>/`, crons presentes e dentro dos limites Hobby;
 - arquivos estáticos de cada site (`index.html`, assets referenciados existem, `static/<slug>/` presente), ausência de referências a `/api/...` sem prefixo do site nos bundles/HTML, ausência de referências a `public/` sem prefixo;
-- funções: `.func` existente para cada endpoint, `index.mjs`, `.vc-config.json` com runtime/handler/helpers, `maxDuration` ≤ 300 e tamanho total ≤ 250 MB;
+- funções: uma `.func` roteadora por app em `functions/api/<slug>/__router.func`, `index.mjs`, `.vc-config.json` com runtime/handler/helpers, `maxDuration` ≤ 300, tamanho total ≤ 250 MB e total de funções ≤ 12 (limite Hobby);
 - landing/404/manifest presentes e sem placeholders; `_hub/*` presentes;
 - relatório de codemod (contagem de chamadas prefixadas/chaves isoladas) quando disponível.
 
@@ -158,7 +158,7 @@ O `config.json` gerado segue as fases da Build Output API:
 
 1. **Antes de `filesystem`**:
    - redirects `308` de `/<slug>` → `/<slug>/`;
-   - rotas de API por site: estáticas primeiro (`{ src: '^/api/<slug>/<rota>/?$', dest: '/api/<slug>/<rota>' }`), depois dinâmicas com grupo nomeado (`{ src: '^/api/top-teams/events/(?<slug>[^/]+)/?$', dest: '/api/top-teams/events/[slug]?slug=$slug' }`) — o `dest` aponta para o diretório da função `.func` sem o sufixo `.func` e injeta o parâmetro como query, preservando queries extras;
+   - rotas de API por site: estáticas primeiro (`{ src: '^/api/<slug>/<rota>/?$', dest: '/api/<slug>/__router?__vgc_route=<token>' }`), depois dinâmicas com grupo nomeado (`{ src: '^/api/top-teams/events/(?<slug>[^/]+)/?$', dest: '/api/top-teams/__router?__vgc_route=ZXZlbnRzL1tzbHVnXQ&slug=$slug' }`) — o `dest` aponta sempre para o roteador do app (sem o sufixo `.func`), identifica o handler original pelo token base64url do `endpoint.key` em `__vgc_route` e injeta o parâmetro como query, preservando queries extras;
    - caminhos legados (`legacyPaths`): `/frames/(.+)` → `/channel-teams/frames/$1`.
 2. **`{ "handle": "filesystem" }`**: serve estáticos e funções no caminho exato.
 3. **Depois de `filesystem`**:
@@ -227,7 +227,7 @@ Servidor HTTP local que fala o protocolo REST do Upstash usado por `@upstash/red
 
 - **Build Output API v3 em vez de `rewrites` no `vercel.json`**: precisamos de funções em caminhos arbitrários (`api/**` de cada app), crons, rewrites com captura de parâmetros, fallback SPA por site e redirects — tudo com ordem determinística e verificável em `config.json`. O `vercel.json` apenas delega o comando de build e aponta o diretório de saída.
 - **Função por endpoint com esbuild**: evita depender do builder de funções da Vercel (que não sabe do namespace `/api/<slug>/`) e permite injetar o banner de ambiente e controlar `maxDuration`/`external`. O custo é que cada função carrega seu próprio bundle (com `@upstash/redis` e código comum), dentro do limite de 250 MB por função.
-- **`ffmpeg-static` como `external` no channel-teams**: o binário do ffmpeg não deve ser empacotado no esbuild; é copiado para `node_modules/` dentro de `sync.func` (≈83 MB descomprimido), somente onde é importado. Ainda assim, o pipeline de frames do channel-teams **não é funcional na Vercel** (ver abaixo).
+- **`ffmpeg-static` como `external` no channel-teams**: o binário do ffmpeg não deve ser empacotado no esbuild; é copiado para `node_modules/` dentro do roteador do `channel-teams` (≈83 MB descompactado). Ainda assim, o pipeline de frames do channel-teams **não é funcional na Vercel** (ver abaixo).
 - **Codificação de variáveis**: `computeSiteEnv` falha se o mesmo nome estiver em `provide` e `share` do mesmo site; `env.isolate` existe para segredos extras. Nomes canônicos nunca devem ser cadastrados no Hub.
 - **Crons no Hobby**: o limite é 2 crons por projeto e 1x/dia por cron; o agendamento pode atrasar até ~59 min. As expressões são fixas (`0 6` e `30 6`) para evitar colisão de horário e ficar dentro do limite. O sync manual (`POST`) continua disponível em ambos os apps.
 - **Limitação do `channel-teams` (frames)**: o código original usa `yt-dlp.exe` (binário Windows) e grava imagens em `public/frames` para servir em `/frames/...`. Em funções serverless Linux da Vercel não há binário compatível nem filesystem persistente/gravável servido como estático. O Hub mantém o código original, a rota de sync e o rewrite `/frames/*` → `/channel-teams/frames/*`, mas a geração/entrega de novos frames depende de uma mudança no app original (ex.: armazenar em objeto externo). Os testes não mascaram isso.

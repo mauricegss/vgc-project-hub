@@ -1,11 +1,26 @@
 /**
  * Descoberta dos endpoints de API de cada app (`<apiDir>/**`).
- * O layout original é preservado; cada arquivo vira uma função Vercel em
- * `.vercel/output/functions/api/<slug>/<caminho>.func` e uma rota pública
- * `/api/<slug>/<caminho>`.
+ * O layout original é preservado; os endpoints de cada app são expostos em
+ * `/api/<slug>/<caminho>` e atendidos por uma única função roteadora
+ * `.vercel/output/functions/api/<slug>/__router.func` (o limite do plano
+ * Hobby é de 12 funções serverless por deployment).
  */
 import path from 'node:path';
 import { listFilesRecursive, pathExists, escapeRegExp } from './fs.mjs';
+
+/** Função interna compartilhada por todos os endpoints de um app. */
+export const ROUTER_SEGMENT = '__router';
+/** Query interna que identifica o endpoint original dentro do roteador. */
+export const ROUTER_QUERY_PARAM = '__vgc_route';
+
+/** Token URL-safe e determinístico para um `endpoint.key`. */
+export function routeTokenForEndpointKey(key) {
+  return Buffer.from(key, 'utf8').toString('base64url');
+}
+
+export function routerRelDir(slug) {
+  return `functions/api/${slug}/${ROUTER_SEGMENT}.func`;
+}
 
 const API_EXTENSIONS = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const PARAM_RE = /^\[(\.\.\.)?([A-Za-z_][A-Za-z0-9_]*)\]$/;
@@ -45,12 +60,13 @@ export function routeForEndpoint(slug, segments) {
       parts.push(`/${escapeRegExp(seg.raw)}`);
     }
   }
+  const key = segments.map((s) => s.raw).join('/') || 'index';
   const src = `^/api/${escapeRegExp(slug)}${parts.join('')}/?$`;
-  const destPath = `/api/${slug}${segments.map((s) => `/${s.raw}`).join('')}`;
+  const routerDest = `/api/${slug}/${ROUTER_SEGMENT}?${ROUTER_QUERY_PARAM}=${routeTokenForEndpointKey(key)}`;
   const dest =
     paramNames.length > 0
-      ? `${destPath}?${paramNames.map((name) => `${name}=$${name}`).join('&')}`
-      : destPath;
+      ? `${routerDest}&${paramNames.map((name) => `${name}=$${name}`).join('&')}`
+      : routerDest;
   return { src, dest, dynamic: paramNames.length > 0 };
 }
 
@@ -83,7 +99,6 @@ export async function discoverEndpoints(siteDir, site, { log = () => {} } = {}) 
     const { segments, params } = parseSegments(relNoExt, site);
     const key = segments.map((s) => s.raw).join('/') || 'index';
     const route = routeForEndpoint(site.slug, segments);
-    const suffix = segments.map((s) => `/${s.raw}`).join('');
     endpoints.push({
       key,
       relFile: rel,
@@ -92,8 +107,8 @@ export async function discoverEndpoints(siteDir, site, { log = () => {} } = {}) 
       params,
       isDynamic: params.length > 0,
       publicPath: `/api/${site.slug}${segments.map((s) => (s.type === 'param' ? `/:${s.name}` : `/${s.raw}`)).join('')}`,
-      functionPath: `/api/${site.slug}${suffix || ''}`,
-      functionRelDir: `functions/api/${site.slug}${suffix || ''}.func`,
+      functionPath: `/api/${site.slug}/${ROUTER_SEGMENT}`,
+      functionRelDir: routerRelDir(site.slug),
       routeSrc: route.src,
       routeDest: route.dest,
       maxDuration: maxDurationFor(site, key, segments),

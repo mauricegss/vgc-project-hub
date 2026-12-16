@@ -87,13 +87,13 @@ Atualize `.env.example` com o novo bloco prefixado. Os testes unitários de `env
 
 ## 4. Dependências externas (`external`)
 
-Por padrão cada endpoint é empacotado com **esbuild** (`platform: node`, ESM, `target: node22`, `bundle: true`) e as dependências npm entram no bundle. Algumas dependências não podem ser empacotadas (binários, assets nativos, requires dinâmicos). Para elas:
+Por padrão os handlers são empacotados com **esbuild** (`platform: node`, ESM, `target: node22`, `bundle: true`) em **uma única função roteadora por app** (`functions/api/<slug>/__router.func`), e as dependências npm entram no bundle. Algumas dependências não podem ser empacotadas (binários, assets nativos, requires dinâmicos). Para elas:
 
 ```js
 external: ['ffmpeg-static'],
 ```
 
-O build copia a dependência (e suas dependências transitivas) de `node_modules/` para dentro de `functions/api/<slug>/<rota>.func/node_modules/` **apenas nas funções que a importam** — na prática, se `ffmpeg-static` só é importado em `sync`, só `sync.func` a carrega. O `verify` checa o limite de **250 MB descompactados por função** do plano Hobby. Prefira `external` somente quando necessário; empacotar tudo que é JS puro reduz o tamanho.
+O build copia a dependência (e suas dependências transitivas) de `node_modules/` para dentro de `functions/api/<slug>/__router.func/node_modules/` **se algum handler do app a importar** — como todos os endpoints do app dividem o roteador, o binário entra uma vez na função do app (ex.: `ffmpeg-static` no `channel-teams`). O `verify` checa o limite de **250 MB descompactados por função** e de **12 funções por deployment** do plano Hobby. Prefira `external` somente quando necessário; empacotar tudo que é JS puro reduz o tamanho.
 
 ## 5. Caminhos legados (`legacyPaths`)
 
@@ -148,8 +148,8 @@ Checklist do que o build/verify já confirma para o novo site:
 - rotas internas/deep link recebem o `index.html` do próprio app e nunca o de outro;
 - assets do bundle usam `/<slug>/assets/...` (base do Vite) e arquivos de `public/` são reescritos para `/<slug>/...`;
 - nenhum bundle/HTML contém chamada `/api/...` sem o prefixo do site;
-- cada endpoint está em `functions/api/<slug>/<rota>.func` com `.vc-config.json` válido (`nodejs22.x`, `maxDuration` ≤ 300, ≤ 250 MB);
-- rotas dinâmicas têm grupo nomeado e `dest` com a query do parâmetro;
+- todos os endpoints do app são atendidos por uma única função roteadora `functions/api/<slug>/__router.func` com `.vc-config.json` válido (`nodejs22.x`, `maxDuration` = maior dos endpoints ≤ 300, ≤ 250 MB); o total de funções do projeto fica ≤ 12 (limite Hobby);
+- rotas dinâmicas têm grupo nomeado e `dest` apontando para o roteador com `__vgc_route` (token do endpoint) e a query do parâmetro;
 - `hub-manifest.json` lista o site com `commit`, `builtAt`, `endpoints`, `crons`, `env` e a landing gera o card.
 
 ## 8. Adicionar testes para o novo site

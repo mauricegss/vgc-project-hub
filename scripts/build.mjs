@@ -189,7 +189,12 @@ export async function buildHub(options = {}) {
     await verifyOutput({ outputDir, registry, report, log });
   }
 
-  const functionCount = Object.values(endpointsBySlug).reduce((sum, list) => sum + list.length, 0);
+  const functionCount = new Set(
+    Object.values(endpointsBySlug)
+      .flat()
+      .map((endpoint) => endpoint.funcDirRel ?? endpoint.functionRelDir)
+      .filter(Boolean),
+  ).size;
   log(`[hub] build concluído: ${liveSites.length} site(s), ${functionCount} função(ões), saída em ${outputDir}`);
   return { outputDir, registry, builtSites, endpointsBySlug, manifest, config, report };
 }
