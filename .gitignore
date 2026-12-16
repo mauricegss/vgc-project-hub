@@ -1,0 +1,22 @@
+# Dependências
+node_modules/
+
+# Saída do build (Build Output API) — gerada por `npm run build`
+.vercel/
+
+# Cópias temporárias dos repositórios originais, obtidas durante o build.
+# NUNCA versionar: os projetos originais continuam independentes.
+vendor/
+
+# Build local do hub / artefatos de teste
+.hub-local/
+.hub-build/
+*.tsbuildinfo
+*.log
+.DS_Store
+Thumbs.db
+
+# Ambiente local
+.env
+.env.*
+!.env.example

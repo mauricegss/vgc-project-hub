@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Página não encontrada · {{HUB_NAME}}</title>
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#0b1020" />
+    <link rel="icon" href="/_hub/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/_hub/styles.css" />
+  </head>
+  <body class="not-found-page">
+    <div class="backdrop" aria-hidden="true">
+      <div class="backdrop__orb backdrop__orb--one"></div>
+      <div class="backdrop__orb backdrop__orb--two"></div>
+      <div class="backdrop__grid"></div>
+    </div>
+
+    <main class="not-found">
+      <div class="not-found__card">
+        <span class="not-found__mark">{{POKEBALL}}</span>
+        <p class="not-found__code">Erro 404</p>
+        <h1 class="not-found__title">Essa página escapou da Poké Bola.</h1>
+        <p class="not-found__text">
+          O endereço que você tentou abrir não existe ou foi movido. Volte ao
+          {{HUB_NAME}} e escolha uma das ferramentas disponíveis.
+        </p>
+        <a class="button" href="/">
+          <span aria-hidden="true">←</span> Voltar ao {{HUB_NAME}}
+        </a>
+      </div>
+    </main>
+
+    <footer class="site-footer site-footer--compact">
+      <div class="site-footer__inner">
+        <p><strong>{{HUB_NAME}}</strong> v{{VERSION}} · © {{YEAR}}</p>
+      </div>
+    </footer>
+  </body>
+</html>

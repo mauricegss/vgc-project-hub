@@ -1,0 +1,46 @@
+name: Auto-deploy (poll dos repositórios originais)
+
+on:
+  schedule:
+    # GitHub Actions agenda em UTC. A cada 30 min o Hub compara o HEAD remoto
+    # de cada repositório com o commit publicado em /hub-manifest.json e só
+    # aciona o Vercel Deploy Hook quando algum mudou.
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: poll-deploy
+  cancel-in-progress: false
+
+jobs:
+  poll:
+    name: Detectar mudanças e acionar deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout do Hub
+        uses: actions/checkout@v4
+
+      - name: Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Comparar commits originais com o deploy atual
+        env:
+          HUB_URL: ${{ vars.HUB_URL }}
+          DEPLOY_HOOK_URL: ${{ secrets.DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$HUB_URL" ]; then
+            echo "::error::Defina a variável de repositório HUB_URL (ex.: https://seu-hub.vercel.app)."
+            exit 1
+          fi
+          if [ -z "$DEPLOY_HOOK_URL" ]; then
+            echo "::error::Defina o secret DEPLOY_HOOK_URL (Vercel Project Settings > Git > Deploy Hooks)."
+            exit 1
+          fi
+          node scripts/poll-deploy.mjs --config hub.config.mjs

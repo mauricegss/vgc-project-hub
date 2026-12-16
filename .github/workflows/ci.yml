@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build e testes
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout do Hub
+        uses: actions/checkout@v4
+
+      - name: Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependências do Hub
+        run: npm ci
+
+      - name: Testes unitários e de workflows
+        run: npm run test:unit
+
+      - name: Build do Hub (busca os 3 repositórios originais)
+        run: npm run build
+        env:
+          HUB_BUILD_TIME: ${{ github.event.head_commit.timestamp || '' }}
+
+      - name: Verificar output da Vercel
+        run: npm run verify
+
+      - name: Testes de integração (emulador + navegador)
+        run: npm test
+        env:
+          HUB_REAL_TEST: "1"
