@@ -36,13 +36,20 @@ test('buildRoutes dos sites reais: ordem das fases, APIs, SPA e 404', async () =
   const fsIndex = routes.findIndex((route) => route.handle === 'filesystem');
   assert.ok(fsIndex > 0);
 
-  const apiRoutes = routes.filter((route) => route.dest?.startsWith('/api/'));
+  const apiRoutes = routes.filter((route) => route.src?.startsWith('^/api/'));
   assert.equal(apiRoutes.length, 5);
   for (const route of apiRoutes) {
     assert.ok(routes.indexOf(route) < fsIndex, `${route.src} deve vir antes de filesystem`);
     assert.doesNotThrow(() => new RegExp(route.src));
   }
-  assert.ok(routes.some((route) => route.dest === '/channel-teams/frames/$1'));
+  assert.ok(
+    routes.some(
+      (route) =>
+        route.src === '^/frames/([^/]+)$' &&
+        route.dest ===
+          '/api/channel-teams/__router?__vgc_route=ZnJhbWVzL1tuYW1lXQ&name=$1',
+    ),
+  );
 
   // Fallback SPA depois do filesystem.
   const spaRoutes = routes.filter(

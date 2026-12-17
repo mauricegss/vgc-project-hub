@@ -393,7 +393,10 @@ export async function verifyOutput({ outputDir, registry, report, log = () => {}
                 if (!endpointPath) return true;
                 if (!endpointPath.includes(':')) return fullPath === endpointPath;
                 const prefix = endpointPath.slice(0, endpointPath.indexOf(':'));
-                return fullPath.startsWith(prefix);
+                // URLs montadas por template (`/api/x/frames/${name}`) chegam
+                // aqui cortadas em `$`: o caminho termina na barra antes do
+                // parâmetro (`/api/x/frames`), que também é válido.
+                return fullPath.startsWith(prefix) || `${fullPath}/` === prefix;
               });
               ok(valid || siteEndpoints.length === 0, `${where}: frontend chama endpoint inexistente "${fullPath}"`);
             }

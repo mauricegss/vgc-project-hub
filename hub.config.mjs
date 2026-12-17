@@ -117,7 +117,16 @@ export default {
         },
       },
       external: ['ffmpeg-static'],
-      legacyPaths: [{ from: '^/frames/(.+)$', to: '/channel-teams/frames/$1' }],
+      legacyPaths: [
+        // Prints antigos: `/frames/<arquivo>` agora é servido pela função do app
+        // (`/api/channel-teams/frames/:name`); o destino aponta direto para o
+        // roteador para não depender de encadear rewrites na Vercel.
+        // `ZnJhbWVzL1tuYW1lXQ` = base64url de "frames/[name]".
+        {
+          from: '^/frames/([^/]+)$',
+          to: '/api/channel-teams/__router?__vgc_route=ZnJhbWVzL1tuYW1lXQ&name=$1',
+        },
+      ],
       crons: [
         // Hobby: no máximo 1 execução por dia (o Cron do Vercel pode atrasar até ~59 min).
         { path: '/api/channel-teams/sync', schedule: '0 6 * * *' },
